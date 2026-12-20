@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>MacDeck</title>
+  <link rel="manifest" href="/deck/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/deck/icon.svg" />
+  <link rel="stylesheet" href="/deck/deck.css" />
+</head>
+<body>
+  <div id="app" class="deck-shell">
+    <header class="topbar">
+      <div class="status-cluster">
+        <span id="conn-dot" class="status-dot offline"></span>
+        <span id="host-label" class="host-label">Conectando…</span>
+      </div>
+
+      <nav id="page-tabs" class="page-tabs" aria-label="Páginas del panel"></nav>
+
+      <div class="topbar-actions">
+        <button id="btn-wakelock" class="mini-btn" title="Mantener pantalla encendida" aria-label="Pantalla activa">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </button>
+        <button id="btn-fullscreen" class="mini-btn" title="Pantalla completa" aria-label="Pantalla completa">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="deck-stage" class="deck-stage">
+      <div id="deck-grid" class="deck-grid"></div>
+    </main>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="auth-overlay" class="overlay hidden">
+      <div class="overlay-card">
+        <h2>Conexión requerida</h2>
+        <p id="auth-message">Escanea el código QR desde MacDeck Studio en tu Mac o introduce el código de emparejamiento.</p>
+        <form id="token-form">
+          <input id="token-input" type="text" placeholder="Código de emparejamiento" autocomplete="off" />
+          <button type="submit">Conectar</button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/deck/deck.js"></script>
+</body>
+</html>

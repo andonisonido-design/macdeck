@@ -1,0 +1,1266 @@
+import { ICON_LIST, renderIcon } from '/shared/icons.js';
+
+const SWATCH_COLORS = [
+  '#2563eb', '#0ea5e9', '#0891b2', '#10b981', '#22c55e',
+  '#f59e0b', '#ea580c', '#ef4444', '#e11d48', '#ec4899',
+  '#8b5cf6', '#6366f1', '#334155', '#1e293b'
+];
+
+const appState = {
+  config: null,
+  serverInfo: null,
+  telemetry: null,
+  obs: null,
+  clients: [],
+  apps: [],
+  lunaCommands: [],
+  lunaProfiles: [],
+  lunaProfile: 'luna',
+  proToolsCommands: [],
+  activePageId: null,
+  selectedSlot: null,
+  dragSourceSlot: null
+};
+
+// Elements
+const hostSub = document.getElementById('host-sub');
+const mCpu = document.getElementById('m-cpu');
+const mRam = document.getElementById('m-ram');
+const mVol = document.getElementById('m-vol');
+const obsDot = document.getElementById('obs-dot');
+const clientsDot = document.getElementById('clients-dot');
+const clientsCount = document.getElementById('clients-count');
+const pagesListEl = document.getElementById('pages-list');
+const studioGridEl = document.getElementById('studio-grid');
+const pageNameInput = document.getElementById('page-name-input');
+const pageGridSelect = document.getElementById('page-grid-select');
+const qrMiniImg = document.getElementById('qr-mini-img');
+const qrLargeImg = document.getElementById('qr-large-img');
+const pairingUrlText = document.getElementById('pairing-url-text');
+const qrModalUrl = document.getElementById('qr-modal-url');
+const clientsListEl = document.getElementById('clients-list');
+
+const inspectorEmpty = document.getElementById('inspector-empty');
+const inspectorForm = document.getElementById('inspector-form');
+const inspectorTitle = document.getElementById('inspector-title');
+const fLabel = document.getElementById('f-label');
+const fColor = document.getElementById('f-color');
+const fIcon = document.getElementById('f-icon');
+const fWidget = document.getElementById('f-widget');
+const fActionType = document.getElementById('f-action-type');
+const actionParamsEl = document.getElementById('action-params');
+const swatchesEl = document.getElementById('color-swatches');
+const iconPickerEl = document.getElementById('icon-picker');
+
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+
+function showToast(msg, isErr = false) {
+  toastEl.textContent = msg;
+  toastEl.classList.toggle('err', isErr);
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function getActivePage() {
+  if (!appState.config?.pages?.length) return null;
+  return appState.config.pages.find((p) => p.id === appState.activePageId) || appState.config.pages[0];
+}
+
+function getButtonAtSlot(page, slot) {
+  return (page?.buttons || []).find((b) => Number(b.slot) === Number(slot)) || null;
+}
+
+async function api(url, options = {}) {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || 'Error de servidor');
+  return data;
+}
+
+async function persistConfig(quiet = false) {
+  await api('/api/config', {
+    method: 'PUT',
+    body: JSON.stringify(appState.config)
+  });
+  if (!quiet) showToast('Cambios guardados y sincronizados');
+}
+
+// Render Swatches & Icon Picker
+function initStaticPickers() {
+  swatchesEl.innerHTML = SWATCH_COLORS.map(
+    (c) => `<button type="button" class="swatch" data-color="${c}" style="background:${c}" title="${c}"></button>`
+  ).join('');
+  swatchesEl.addEventListener('click', (e) => {
+    const sw = e.target.closest('.swatch');
+    if (!sw) return;
+    fColor.value = sw.dataset.color;
+    highlightSwatch(sw.dataset.color);
+  });
+
+  iconPickerEl.innerHTML = ICON_LIST.map(
+    (name) => `<button type="button" class="icon-option" data-icon="${name}" title="${name}">${renderIcon(name)}</button>`
+  ).join('');
+  iconPickerEl.addEventListener('click', (e) => {
+    const opt = e.target.closest('.icon-option');
+    if (!opt) return;
+    fIcon.value = opt.dataset.icon;
+    highlightIconOption(opt.dataset.icon);
+  });
+
+  document.getElementById('btn-toggle-icons').addEventListener('click', () => {
+    iconPickerEl.classList.toggle('hidden');
+  });
+}
+
+function highlightSwatch(color) {
+  for (const el of swatchesEl.querySelectorAll('.swatch')) {
+    el.classList.toggle('active', el.dataset.color.toLowerCase() === String(color).toLowerCase());
+  }
+}
+
+function highlightIconOption(iconName) {
+  for (const el of iconPickerEl.querySelectorAll('.icon-option')) {
+    el.classList.toggle('active', el.dataset.icon === iconName);
+  }
+}
+
+function renderHeaderMetrics() {
+  const t = appState.telemetry;
+  if (t) {
+    mCpu.textContent = `CPU ${t.cpu}%`;
+    mRam.textContent = `RAM ${t.ram?.percent ?? 0}%`;
+    mVol.textContent = t.volume?.muted ? 'Vol MUTE' : `Vol ${t.volume?.percent ?? 0}%`;
+  }
+  const count = appState.clients.length;
+  clientsCount.textContent = String(count);
+  clientsDot.classList.toggle('online', count > 0);
+  obsDot.classList.toggle('online', Boolean(appState.obs?.connected));
+
+  if (appState.obs?.scenes?.length) {
+    document.getElementById('obs-scenes-list').innerHTML = appState.obs.scenes
+      .map((s) => `<option value="${escapeHtml(s)}"></option>`)
+      .join('');
+  }
+
+  const obsBox = document.getElementById('obs-status-box');
+  if (obsBox && appState.obs) {
+    if (appState.obs.connected) {
+      obsBox.textContent = `Conectado a OBS · Escena actual: ${appState.obs.currentScene || '—'} (${appState.obs.scenes.length} escenas)`;
+    } else if (appState.obs.enabled) {
+      obsBox.textContent = `Desconectado: ${appState.obs.error || 'Esperando a OBS Studio…'}`;
+    } else {
+      obsBox.textContent = 'Estado: Desactivado';
+    }
+  }
+}
+
+function renderClientsList() {
+  if (!appState.clients.length) {
+    clientsListEl.innerHTML = '<div class="muted-text">Ningún móvil conectado todavía. Escanea el QR para emparejar.</div>';
+    return;
+  }
+  clientsListEl.innerHTML = appState.clients
+    .map(
+      (c) => `
+      <div class="client-row">
+        <span>📱 <strong>${escapeHtml(c.name)}</strong></span>
+        <span class="muted-text">${escapeHtml(c.ip)}</span>
+      </div>
+    `
+    )
+    .join('');
+}
+
+function renderServerInfo() {
+  const info = appState.serverInfo;
+  if (!info) return;
+  hostSub.textContent = `${info.hostname} · ${info.lanIp}:${info.port}`;
+  qrMiniImg.src = info.qrDataUrl;
+  qrLargeImg.src = info.qrDataUrl;
+  pairingUrlText.textContent = info.pairingUrl;
+  qrModalUrl.textContent = info.pairingUrl;
+}
+
+function renderPagesList() {
+  const active = getActivePage();
+  pagesListEl.innerHTML = appState.config.pages
+    .map(
+      (p) => `
+      <div class="page-item ${active && p.id === active.id ? 'active' : ''}" data-page-id="${p.id}">
+        <div class="page-item-left">
+          ${renderIcon(p.icon || 'grid')}
+          <span class="page-item-name">${escapeHtml(p.name)}</span>
+        </div>
+        ${appState.config.pages.length > 1 ? `<button class="page-del-btn" data-del-page="${p.id}" title="Eliminar página">✕</button>` : ''}
+      </div>
+    `
+    )
+    .join('');
+
+  for (const item of pagesListEl.querySelectorAll('.page-item')) {
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('.page-del-btn')) return;
+      appState.activePageId = item.dataset.pageId;
+      appState.selectedSlot = null;
+      renderAll();
+    });
+  }
+
+  for (const delBtn of pagesListEl.querySelectorAll('.page-del-btn')) {
+    delBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const id = delBtn.dataset.delPage;
+      if (!confirm('¿Eliminar esta página y sus botones?')) return;
+      appState.config.pages = appState.config.pages.filter((p) => p.id !== id);
+      if (appState.activePageId === id) {
+        appState.activePageId = appState.config.pages[0]?.id || null;
+      }
+      appState.selectedSlot = null;
+      renderAll();
+      await persistConfig();
+    });
+  }
+}
+
+function renderStudioGrid() {
+  const page = getActivePage();
+  if (!page) return;
+
+  const cols = Number(page.cols) || 4;
+  const rows = Number(page.rows) || 3;
+  const total = cols * rows;
+
+  pageNameInput.value = page.name || '';
+  const gridVal = `${cols}x${rows}`;
+  if ([...pageGridSelect.options].some((o) => o.value === gridVal)) {
+    pageGridSelect.value = gridVal;
+  }
+
+  studioGridEl.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+  studioGridEl.innerHTML = '';
+
+  for (let slot = 0; slot < total; slot++) {
+    const btn = getButtonAtSlot(page, slot);
+    const tile = document.createElement('div');
+    tile.className = `studio-slot ${btn ? '' : 'empty'} ${appState.selectedSlot === slot ? 'selected' : ''}`;
+    tile.dataset.slot = String(slot);
+    tile.draggable = Boolean(btn);
+
+    if (btn) {
+      tile.style.setProperty('--accent', btn.color || '#334155');
+      tile.innerHTML = `
+        ${btn.widget ? `<span class="slot-badge">LIVE</span>` : ''}
+        <div class="slot-icon">${renderIcon(btn.icon || 'zap')}</div>
+        <div class="slot-label">${escapeHtml(btn.label || 'Sin nombre')}</div>
+      `;
+    } else {
+      tile.innerHTML = `<span style="font-size:22px;opacity:.55">+</span><span class="slot-label">Vacío</span>`;
+    }
+
+    tile.addEventListener('click', () => selectSlot(slot));
+
+    // Drag & Drop reordering / swapping
+    tile.addEventListener('dragstart', (e) => {
+      appState.dragSourceSlot = slot;
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', String(slot));
+    });
+
+    tile.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      tile.classList.add('drag-over');
+    });
+
+    tile.addEventListener('dragleave', () => tile.classList.remove('drag-over'));
+
+    tile.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      tile.classList.remove('drag-over');
+      const fromSlot = appState.dragSourceSlot;
+      const toSlot = slot;
+      appState.dragSourceSlot = null;
+      if (fromSlot === null || fromSlot === toSlot) return;
+
+      const sourceBtn = getButtonAtSlot(page, fromSlot);
+      const targetBtn = getButtonAtSlot(page, toSlot);
+      if (!sourceBtn) return;
+
+      sourceBtn.slot = toSlot;
+      if (targetBtn) targetBtn.slot = fromSlot;
+
+      appState.selectedSlot = toSlot;
+      renderStudioGrid();
+      renderInspector();
+      await persistConfig();
+    });
+
+    studioGridEl.appendChild(tile);
+  }
+}
+
+function selectSlot(slot) {
+  const page = getActivePage();
+  if (!page) return;
+  let btn = getButtonAtSlot(page, slot);
+  if (!btn) {
+    btn = {
+      id: `btn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      slot,
+      label: 'Nuevo botón',
+      icon: 'zap',
+      color: '#2563eb',
+      widget: '',
+      action: { type: 'media', command: 'play_pause' }
+    };
+    page.buttons.push(btn);
+  }
+  appState.selectedSlot = slot;
+  renderStudioGrid();
+  renderInspector();
+}
+
+function renderInspector() {
+  const page = getActivePage();
+  const btn = appState.selectedSlot !== null ? getButtonAtSlot(page, appState.selectedSlot) : null;
+  if (!btn) {
+    inspectorEmpty.classList.remove('hidden');
+    inspectorForm.classList.add('hidden');
+    return;
+  }
+
+  inspectorEmpty.classList.add('hidden');
+  inspectorForm.classList.remove('hidden');
+  inspectorTitle.textContent = `Botón #${btn.slot + 1}`;
+
+  fLabel.value = btn.label || '';
+  fColor.value = btn.color || '#2563eb';
+  highlightSwatch(fColor.value);
+  fIcon.value = btn.icon || 'zap';
+  highlightIconOption(fIcon.value);
+  fWidget.value = btn.widget || '';
+  fActionType.value = btn.action?.type || 'media';
+
+  renderActionParams(fActionType.value, btn.action || {});
+}
+
+// Keyboard shortcut capture helper (captures modifiers + key including Numpad, F1-F12, arrows, Space, Return)
+function mapKeyboardEventToKeyName(e) {
+  const code = e.code || '';
+  if (code.startsWith('Numpad')) {
+    const rest = code.slice(6);
+    if (/^[0-9]$/.test(rest)) return `num_pad_${rest}`;
+    if (rest === 'Enter') return 'num_pad_enter';
+    if (rest === 'Equal') return 'num_pad_equal';
+    if (rest === 'Add') return 'num_pad_plus';
+    if (rest === 'Subtract') return 'num_pad_minus';
+    if (rest === 'Multiply') return 'num_pad_multiply';
+    if (rest === 'Divide') return 'num_pad_divide';
+    if (rest === 'Decimal') return 'num_pad_decimal';
+  }
+  const special = {
+    Space: 'space',
+    Enter: 'return',
+    Tab: 'tab',
+    Backspace: 'backspace',
+    Delete: 'delete',
+    Escape: 'escape',
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Home: 'home',
+    End: 'end',
+    PageUp: 'pageup',
+    PageDown: 'pagedown'
+  };
+  if (special[code]) return special[code];
+  if (/^F([1-9]|1[0-2])$/.test(code)) return code.toLowerCase();
+  if (/^Key([A-Z])$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit([0-9])$/.test(code)) return code.slice(5);
+  if (e.key && e.key.length === 1) return e.key.toLowerCase();
+  return '';
+}
+
+function attachShortcutRecorder(buttonEl, containerEl, keyInputEl) {
+  let active = false;
+  let listener = null;
+
+  const stop = () => {
+    active = false;
+    buttonEl.classList.remove('recording');
+    buttonEl.textContent = '🎙️ Capturar teclas desde el teclado';
+    if (listener) {
+      window.removeEventListener('keydown', listener, true);
+      listener = null;
+    }
+  };
+
+  buttonEl.addEventListener('click', () => {
+    if (active) {
+      stop();
+      return;
+    }
+    active = true;
+    buttonEl.classList.add('recording');
+    buttonEl.textContent = '⏺ Pulsa ahora tu combinación de teclas… (Esc para cancelar)';
+
+    listener = (e) => {
+      // Ignore pure modifier presses until the actual key is pressed
+      if (['Meta', 'Shift', 'Alt', 'Control'].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === 'Escape' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+        stop();
+        return;
+      }
+
+      const keyName = mapKeyboardEventToKeyName(e);
+      if (!keyName) {
+        stop();
+        return;
+      }
+
+      const mods = new Set();
+      if (e.metaKey) mods.add('command');
+      if (e.shiftKey) mods.add('shift');
+      if (e.altKey) mods.add('option');
+      if (e.ctrlKey) mods.add('control');
+
+      for (const cb of containerEl.querySelectorAll('.mod-chip input[type="checkbox"]')) {
+        cb.checked = mods.has(cb.value);
+      }
+      keyInputEl.value = keyName;
+      showToast(`Atajo capturado: ${[...mods, keyName].join(' + ')}`);
+      stop();
+    };
+
+    window.addEventListener('keydown', listener, true);
+  });
+}
+
+function renderActionParams(type, action = {}) {
+  if (type === 'media') {
+    const cmd = action.command || 'play_pause';
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Control multimedia</label>
+        <select id="p-media-cmd">
+          <option value="play_pause" ${cmd === 'play_pause' ? 'selected' : ''}>Play / Pausa</option>
+          <option value="next" ${cmd === 'next' ? 'selected' : ''}>Siguiente canción</option>
+          <option value="prev" ${cmd === 'prev' ? 'selected' : ''}>Canción anterior</option>
+          <option value="volume_up" ${cmd === 'volume_up' ? 'selected' : ''}>Subir volumen</option>
+          <option value="volume_down" ${cmd === 'volume_down' ? 'selected' : ''}>Bajar volumen</option>
+          <option value="volume_mute" ${cmd === 'volume_mute' ? 'selected' : ''}>Silenciar / Activar sonido</option>
+          <option value="volume_set" ${cmd === 'volume_set' ? 'selected' : ''}>Fijar volumen exacto (%)</option>
+        </select>
+      </div>
+      <div class="field" id="p-media-extra">
+        <label>Paso o porcentaje (0-100)</label>
+        <input type="number" id="p-media-val" min="1" max="100" value="${Number(action.value ?? action.step ?? 10)}" />
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'open') {
+    const sub = action.subtype || 'app';
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Qué abrir</label>
+        <select id="p-open-sub">
+          <option value="app" ${sub === 'app' ? 'selected' : ''}>Aplicación de macOS</option>
+          <option value="folder" ${sub === 'folder' ? 'selected' : ''}>Carpeta / Archivo</option>
+          <option value="url" ${sub === 'url' ? 'selected' : ''}>Página Web (URL)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Nombre de app, ruta o URL</label>
+        <input type="text" id="p-open-target" list="${sub === 'app' ? 'mac-apps-list' : ''}" placeholder="Ej. Safari, ~/Downloads, https://..." value="${escapeHtml(action.target || '')}" />
+      </div>
+    `;
+    document.getElementById('p-open-sub').addEventListener('change', (e) => {
+      document.getElementById('p-open-target').setAttribute('list', e.target.value === 'app' ? 'mac-apps-list' : '');
+    });
+    return;
+  }
+
+  if (type === 'hotkey') {
+    const mods = new Set((action.modifiers || []).map((m) => m.toLowerCase()));
+    actionParamsEl.innerHTML = `
+      <button type="button" id="btn-rec-hotkey" class="btn-record">🎙️ Capturar teclas desde el teclado</button>
+      <div class="field">
+        <label>Modificadores</label>
+        <div class="modifiers-grid" id="hotkey-mods-wrap">
+          <label class="mod-chip"><input type="checkbox" value="command" ${mods.has('command') || mods.has('cmd') ? 'checked' : ''} /> ⌘ Command</label>
+          <label class="mod-chip"><input type="checkbox" value="shift" ${mods.has('shift') ? 'checked' : ''} /> ⇧ Shift</label>
+          <label class="mod-chip"><input type="checkbox" value="option" ${mods.has('option') || mods.has('alt') ? 'checked' : ''} /> ⌥ Option</label>
+          <label class="mod-chip"><input type="checkbox" value="control" ${mods.has('control') || mods.has('ctrl') ? 'checked' : ''} /> ⌃ Control</label>
+        </div>
+      </div>
+      <div class="field">
+        <label>Tecla (letra, símbolo, space, return, f1-f12, num_pad_0..9)</label>
+        <input type="text" id="p-hotkey-key" placeholder="Ej. c, 4, space, num_pad_3" value="${escapeHtml(action.key || '')}" />
+      </div>
+      <div class="field">
+        <label>Traer app al frente antes (opcional)</label>
+        <input type="text" id="p-hotkey-app" list="mac-apps-list" placeholder="Ej. LUNA, Pro Tools (o vacío para app activa)" value="${escapeHtml(action.focusApp || '')}" />
+      </div>
+    `;
+    attachShortcutRecorder(
+      document.getElementById('btn-rec-hotkey'),
+      document.getElementById('hotkey-mods-wrap'),
+      document.getElementById('p-hotkey-key')
+    );
+    return;
+  }
+
+  if (type === 'text') {
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Texto a pegar en la ventana activa</label>
+        <textarea id="p-text-val" placeholder="Escribe el texto rápido…">${escapeHtml(action.text || '')}</textarea>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="p-text-enter" ${action.pressEnter ? 'checked' : ''} />
+        <span>Pulsar Enter automáticamente al final</span>
+      </label>
+    `;
+    return;
+  }
+
+  if (type === 'shell') {
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Comando zsh (se ejecuta en tu Mac)</label>
+        <textarea id="p-shell-cmd" placeholder="Ej. open -a Finder ~/Projects">${escapeHtml(action.command || '')}</textarea>
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'applescript') {
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Código AppleScript</label>
+        <textarea id="p-as-script" placeholder='display notification "Hola" with title "MacDeck"'>${escapeHtml(action.script || '')}</textarea>
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'luna') {
+    let selectedCmd = action.command || 'toggle_playback';
+    const focusApp = action.focusApp !== false;
+    const customMods = new Set((action.customModifiers || []).map((m) => m.toLowerCase()));
+    const customKey = action.customKey || '';
+
+    const renderLunaList = (filterText = '') => {
+      const allCmds = appState.lunaCommands || [];
+      const q = filterText.trim().toLowerCase();
+      const filtered = q
+        ? allCmds.filter(
+            (c) =>
+              c.name.toLowerCase().includes(q) ||
+              c.id.toLowerCase().includes(q) ||
+              c.category.toLowerCase().includes(q) ||
+              c.shortcut.toLowerCase().includes(q)
+          )
+        : allCmds;
+
+      const byCat = new Map();
+      for (const c of filtered) {
+        if (!byCat.has(c.category)) byCat.set(c.category, []);
+        byCat.get(c.category).push(c);
+      }
+
+      if (byCat.size === 0) {
+        return '<div class="muted-text" style="padding:10px;text-align:center">Sin coincidencias</div>';
+      }
+
+      return Array.from(byCat.entries())
+        .map(
+          ([cat, items]) => `
+          <div class="luna-cat-header">${escapeHtml(cat)} (${items.length})</div>
+          ${items
+            .map(
+              (c) => `
+              <button type="button" class="luna-cmd-item ${c.id === selectedCmd ? 'selected' : ''}" data-luna-id="${escapeHtml(c.id)}">
+                <span>${escapeHtml(c.name)}</span>
+                <span class="kbd-pill">${escapeHtml(c.shortcut)}</span>
+              </button>
+            `
+            )
+            .join('')}
+        `
+        )
+        .join('');
+    };
+
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Perfil de atajos que usas en LUNA</label>
+        <select id="p-luna-profile">
+          ${(appState.lunaProfiles || []).map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === appState.lunaProfile ? 'selected' : ''}>${escapeHtml(p.label)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field">
+        <label>Buscar comando oficial de LUNA (${(appState.lunaCommands || []).length})</label>
+        <input type="text" id="p-luna-search" placeholder="Ej. bounce, fade, solo, zoom, marker, loop…" />
+        <input type="hidden" id="p-luna-cmd" value="${escapeHtml(selectedCmd)}" />
+        <div id="p-luna-list" class="luna-cmd-list">${renderLunaList('')}</div>
+      </div>
+
+      <div class="custom-shortcut-box">
+        <div class="custom-shortcut-head">
+          <label style="font-size:11px;font-weight:700;color:#cbd5e1">Atajo personalizado (anula el de arriba)</label>
+          <button type="button" id="btn-luna-clear-custom" class="btn-small">Usar por defecto</button>
+        </div>
+        <button type="button" id="btn-rec-luna" class="btn-record">🎙️ Capturar teclas desde el teclado</button>
+        <div class="modifiers-grid" id="luna-mods-wrap">
+          <label class="mod-chip"><input type="checkbox" value="command" ${customMods.has('command') || customMods.has('cmd') ? 'checked' : ''} /> ⌘ Cmd</label>
+          <label class="mod-chip"><input type="checkbox" value="shift" ${customMods.has('shift') ? 'checked' : ''} /> ⇧ Shift</label>
+          <label class="mod-chip"><input type="checkbox" value="option" ${customMods.has('option') || customMods.has('alt') ? 'checked' : ''} /> ⌥ Opt</label>
+          <label class="mod-chip"><input type="checkbox" value="control" ${customMods.has('control') || customMods.has('ctrl') ? 'checked' : ''} /> ⌃ Ctrl</label>
+        </div>
+        <div class="field">
+          <label>Tecla personalizada (déjalo vacío para usar el comando de LUNA)</label>
+          <input type="text" id="p-luna-custom-key" placeholder="Ej. space, r, f12, num_pad_3" value="${escapeHtml(customKey)}" />
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="p-luna-focus" ${focusApp ? 'checked' : ''} />
+        <span>Traer LUNA al frente automáticamente</span>
+      </label>
+    `;
+
+    const listEl = document.getElementById('p-luna-list');
+    const hiddenCmdEl = document.getElementById('p-luna-cmd');
+    const searchInput = document.getElementById('p-luna-search');
+    const profileSelect = document.getElementById('p-luna-profile');
+    const customKeyInput = document.getElementById('p-luna-custom-key');
+    const modsWrap = document.getElementById('luna-mods-wrap');
+
+    // Scroll selected item into view
+    const initialSel = listEl.querySelector('.luna-cmd-item.selected');
+    if (initialSel) initialSel.scrollIntoView({ block: 'nearest' });
+
+    listEl.addEventListener('click', (e) => {
+      const item = e.target.closest('.luna-cmd-item');
+      if (!item) return;
+      selectedCmd = item.dataset.lunaId;
+      hiddenCmdEl.value = selectedCmd;
+      for (const el of listEl.querySelectorAll('.luna-cmd-item')) {
+        el.classList.toggle('selected', el.dataset.lunaId === selectedCmd);
+      }
+      // Clear custom key override when user explicitly chooses a built-in command
+      customKeyInput.value = '';
+      for (const cb of modsWrap.querySelectorAll('input[type="checkbox"]')) cb.checked = false;
+
+      const cmdObj = (appState.lunaCommands || []).find((c) => c.id === selectedCmd);
+      if (cmdObj && (!fLabel.value || fLabel.value === 'Nuevo botón')) {
+        fLabel.value = cmdObj.name;
+      }
+    });
+
+    searchInput.addEventListener('input', () => {
+      listEl.innerHTML = renderLunaList(searchInput.value);
+    });
+
+    profileSelect.addEventListener('change', async () => {
+      try {
+        const res = await api('/api/luna/profile', {
+          method: 'POST',
+          body: JSON.stringify({ profile: profileSelect.value })
+        });
+        appState.lunaProfile = res.profile;
+        appState.lunaCommands = res.commands || [];
+        listEl.innerHTML = renderLunaList(searchInput.value);
+        showToast(`Perfil de LUNA cambiado a ${profileSelect.options[profileSelect.selectedIndex].text}`);
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById('btn-luna-clear-custom').addEventListener('click', () => {
+      customKeyInput.value = '';
+      for (const cb of modsWrap.querySelectorAll('input[type="checkbox"]')) cb.checked = false;
+      showToast('Usando el atajo oficial de LUNA');
+    });
+
+    attachShortcutRecorder(document.getElementById('btn-rec-luna'), modsWrap, customKeyInput);
+    return;
+  }
+
+  if (type === 'protools') {
+    let selectedCmd = action.command || 'play_pause';
+    const focusApp = action.focusApp !== false;
+    const customMods = new Set((action.customModifiers || []).map((m) => m.toLowerCase()));
+    const customKey = action.customKey || '';
+
+    const renderPtList = (filterText = '') => {
+      const allCmds = appState.proToolsCommands || [];
+      const q = filterText.trim().toLowerCase();
+      const filtered = q
+        ? allCmds.filter(
+            (c) =>
+              c.name.toLowerCase().includes(q) ||
+              c.id.toLowerCase().includes(q) ||
+              c.category.toLowerCase().includes(q) ||
+              c.shortcut.toLowerCase().includes(q)
+          )
+        : allCmds;
+
+      const byCat = new Map();
+      for (const c of filtered) {
+        if (!byCat.has(c.category)) byCat.set(c.category, []);
+        byCat.get(c.category).push(c);
+      }
+
+      if (byCat.size === 0) {
+        return '<div class="muted-text" style="padding:10px;text-align:center">Sin coincidencias</div>';
+      }
+
+      return Array.from(byCat.entries())
+        .map(
+          ([cat, items]) => `
+          <div class="luna-cat-header">${escapeHtml(cat)} (${items.length})</div>
+          ${items
+            .map(
+              (c) => `
+              <button type="button" class="luna-cmd-item ${c.id === selectedCmd ? 'selected' : ''}" data-pt-id="${escapeHtml(c.id)}">
+                <span>${escapeHtml(c.name)}</span>
+                <span class="kbd-pill">${escapeHtml(c.shortcut)}</span>
+              </button>
+            `
+            )
+            .join('')}
+        `
+        )
+        .join('');
+    };
+
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Buscar comando de Pro Tools (${(appState.proToolsCommands || []).length})</label>
+        <input type="text" id="p-pt-search" placeholder="Ej. bounce, fade, slip, grid, marker, solo, playlist…" />
+        <input type="hidden" id="p-pt-cmd" value="${escapeHtml(selectedCmd)}" />
+        <div id="p-pt-list" class="luna-cmd-list">${renderPtList('')}</div>
+      </div>
+
+      <div class="custom-shortcut-box">
+        <div class="custom-shortcut-head">
+          <label style="font-size:11px;font-weight:700;color:#cbd5e1">Atajo personalizado (anula el de arriba)</label>
+          <button type="button" id="btn-pt-clear-custom" class="btn-small">Usar por defecto</button>
+        </div>
+        <button type="button" id="btn-rec-pt" class="btn-record">🎙️ Capturar teclas desde el teclado</button>
+        <div class="modifiers-grid" id="pt-mods-wrap">
+          <label class="mod-chip"><input type="checkbox" value="command" ${customMods.has('command') || customMods.has('cmd') ? 'checked' : ''} /> ⌘ Cmd</label>
+          <label class="mod-chip"><input type="checkbox" value="shift" ${customMods.has('shift') ? 'checked' : ''} /> ⇧ Shift</label>
+          <label class="mod-chip"><input type="checkbox" value="option" ${customMods.has('option') || customMods.has('alt') ? 'checked' : ''} /> ⌥ Opt</label>
+          <label class="mod-chip"><input type="checkbox" value="control" ${customMods.has('control') || customMods.has('ctrl') ? 'checked' : ''} /> ⌃ Ctrl</label>
+        </div>
+        <div class="field">
+          <label>Tecla personalizada (déjalo vacío para usar el comando de Pro Tools)</label>
+          <input type="text" id="p-pt-custom-key" placeholder="Ej. space, f12, num_pad_3" value="${escapeHtml(customKey)}" />
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="p-pt-focus" ${focusApp ? 'checked' : ''} />
+        <span>Traer Pro Tools al frente automáticamente</span>
+      </label>
+    `;
+
+    const listEl = document.getElementById('p-pt-list');
+    const hiddenCmdEl = document.getElementById('p-pt-cmd');
+    const searchInput = document.getElementById('p-pt-search');
+    const customKeyInput = document.getElementById('p-pt-custom-key');
+    const modsWrap = document.getElementById('pt-mods-wrap');
+
+    const initialSel = listEl.querySelector('.luna-cmd-item.selected');
+    if (initialSel) initialSel.scrollIntoView({ block: 'nearest' });
+
+    listEl.addEventListener('click', (e) => {
+      const item = e.target.closest('.luna-cmd-item');
+      if (!item) return;
+      selectedCmd = item.dataset.ptId;
+      hiddenCmdEl.value = selectedCmd;
+      for (const el of listEl.querySelectorAll('.luna-cmd-item')) {
+        el.classList.toggle('selected', el.dataset.ptId === selectedCmd);
+      }
+      customKeyInput.value = '';
+      for (const cb of modsWrap.querySelectorAll('input[type="checkbox"]')) cb.checked = false;
+
+      const cmdObj = (appState.proToolsCommands || []).find((c) => c.id === selectedCmd);
+      if (cmdObj && (!fLabel.value || fLabel.value === 'Nuevo botón')) {
+        fLabel.value = cmdObj.name.replace(/\s*\([^)]*\)$/, '');
+      }
+    });
+
+    searchInput.addEventListener('input', () => {
+      listEl.innerHTML = renderPtList(searchInput.value);
+    });
+
+    document.getElementById('btn-pt-clear-custom').addEventListener('click', () => {
+      customKeyInput.value = '';
+      for (const cb of modsWrap.querySelectorAll('input[type="checkbox"]')) cb.checked = false;
+      showToast('Usando el atajo oficial de Pro Tools');
+    });
+
+    attachShortcutRecorder(document.getElementById('btn-rec-pt'), modsWrap, customKeyInput);
+    return;
+  }
+
+  if (type === 'system') {
+    const cmd = action.command || 'lock_screen';
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Acción de macOS</label>
+        <select id="p-sys-cmd">
+          <option value="lock_screen" ${cmd === 'lock_screen' ? 'selected' : ''}>Bloquear / Apagar pantalla</option>
+          <option value="mission_control" ${cmd === 'mission_control' ? 'selected' : ''}>Mission Control (ver ventanas)</option>
+          <option value="toggle_dark_mode" ${cmd === 'toggle_dark_mode' ? 'selected' : ''}>Alternar Modo Oscuro / Claro</option>
+          <option value="empty_trash" ${cmd === 'empty_trash' ? 'selected' : ''}>Vaciar Papelera</option>
+        </select>
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'obs') {
+    const cmd = action.command || 'switch_scene';
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Acción de OBS Studio</label>
+        <select id="p-obs-cmd">
+          <option value="switch_scene" ${cmd === 'switch_scene' ? 'selected' : ''}>Cambiar escena</option>
+          <option value="toggle_stream" ${cmd === 'toggle_stream' ? 'selected' : ''}>Iniciar / Detener Directo</option>
+          <option value="toggle_record" ${cmd === 'toggle_record' ? 'selected' : ''}>Iniciar / Detener Grabación</option>
+          <option value="save_replay" ${cmd === 'save_replay' ? 'selected' : ''}>Guardar Clip (Replay Buffer)</option>
+          <option value="toggle_mute" ${cmd === 'toggle_mute' ? 'selected' : ''}>Mutear / Activar fuente de audio</option>
+          <option value="toggle_studio_mode" ${cmd === 'toggle_studio_mode' ? 'selected' : ''}>Alternar Modo Estudio</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Nombre de escena (para Cambiar escena)</label>
+        <input type="text" id="p-obs-scene" list="obs-scenes-list" placeholder="Ej. Principal" value="${escapeHtml(action.sceneName || '')}" />
+      </div>
+      <div class="field">
+        <label>Nombre de fuente de audio (para Mutear)</label>
+        <input type="text" id="p-obs-input" placeholder="Ej. Mic/Aux" value="${escapeHtml(action.inputName || '')}" />
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'navigate') {
+    const targetPage = action.pageId || appState.config.pages[0]?.id || '';
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Ir a la página</label>
+        <select id="p-nav-page">
+          ${appState.config.pages.map((p) => `<option value="${p.id}" ${p.id === targetPage ? 'selected' : ''}>${escapeHtml(p.name)}</option>`).join('')}
+        </select>
+      </div>
+    `;
+    return;
+  }
+
+  if (type === 'macro') {
+    const steps = Array.isArray(action.steps) ? action.steps : [];
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Pasos de la macro (JSON de acciones con delayMs opcional)</label>
+        <textarea id="p-macro-json" style="min-height:130px">${escapeHtml(JSON.stringify(steps, null, 2))}</textarea>
+      </div>
+      <button type="button" id="btn-add-macro-sample" class="btn-small">+ Añadir paso de ejemplo</button>
+    `;
+    document.getElementById('btn-add-macro-sample').addEventListener('click', () => {
+      const ta = document.getElementById('p-macro-json');
+      try {
+        const arr = JSON.parse(ta.value || '[]');
+        arr.push({ type: 'open', subtype: 'app', target: 'Safari', delayMs: 300 });
+        ta.value = JSON.stringify(arr, null, 2);
+      } catch {
+        showToast('JSON de macro inválido', true);
+      }
+    });
+  }
+}
+
+function readActionFromForm() {
+  const type = fActionType.value;
+  if (type === 'media') {
+    const command = document.getElementById('p-media-cmd').value;
+    const num = Number(document.getElementById('p-media-val').value) || 10;
+    if (command === 'volume_set') return { type, command, value: num };
+    if (command === 'volume_up' || command === 'volume_down') return { type, command, step: num };
+    return { type, command };
+  }
+  if (type === 'luna') {
+    const customKey = document.getElementById('p-luna-custom-key').value.trim();
+    const customModifiers = [...document.querySelectorAll('#luna-mods-wrap .mod-chip input:checked')].map((el) => el.value);
+    const out = {
+      type,
+      command: document.getElementById('p-luna-cmd').value,
+      focusApp: document.getElementById('p-luna-focus').checked
+    };
+    if (customKey) {
+      out.customKey = customKey;
+      out.customModifiers = customModifiers;
+      out.customLabel = fLabel.value.trim() || customKey;
+    }
+    return out;
+  }
+  if (type === 'protools') {
+    const customKey = document.getElementById('p-pt-custom-key').value.trim();
+    const customModifiers = [...document.querySelectorAll('#pt-mods-wrap .mod-chip input:checked')].map((el) => el.value);
+    const out = {
+      type,
+      command: document.getElementById('p-pt-cmd').value,
+      focusApp: document.getElementById('p-pt-focus').checked
+    };
+    if (customKey) {
+      out.customKey = customKey;
+      out.customModifiers = customModifiers;
+      out.customLabel = fLabel.value.trim() || customKey;
+    }
+    return out;
+  }
+  if (type === 'open') {
+    return {
+      type,
+      subtype: document.getElementById('p-open-sub').value,
+      target: document.getElementById('p-open-target').value.trim()
+    };
+  }
+  if (type === 'hotkey') {
+    const modifiers = [...actionParamsEl.querySelectorAll('.mod-chip input:checked')].map((el) => el.value);
+    const focusApp = document.getElementById('p-hotkey-app')?.value.trim() || '';
+    const out = {
+      type,
+      modifiers,
+      key: document.getElementById('p-hotkey-key').value.trim()
+    };
+    if (focusApp) out.focusApp = focusApp;
+    return out;
+  }
+  if (type === 'text') {
+    return {
+      type,
+      text: document.getElementById('p-text-val').value,
+      pressEnter: document.getElementById('p-text-enter').checked
+    };
+  }
+  if (type === 'shell') {
+    return { type, command: document.getElementById('p-shell-cmd').value };
+  }
+  if (type === 'applescript') {
+    return { type, script: document.getElementById('p-as-script').value };
+  }
+  if (type === 'system') {
+    return { type, command: document.getElementById('p-sys-cmd').value };
+  }
+  if (type === 'obs') {
+    return {
+      type,
+      command: document.getElementById('p-obs-cmd').value,
+      sceneName: document.getElementById('p-obs-scene').value.trim(),
+      inputName: document.getElementById('p-obs-input').value.trim()
+    };
+  }
+  if (type === 'navigate') {
+    return { type, pageId: document.getElementById('p-nav-page').value };
+  }
+  if (type === 'macro') {
+    const raw = document.getElementById('p-macro-json').value;
+    const steps = JSON.parse(raw || '[]');
+    if (!Array.isArray(steps)) throw new Error('Los pasos de la macro deben ser una lista JSON');
+    return { type, steps };
+  }
+  return { type };
+}
+
+function renderAll() {
+  renderPagesList();
+  renderStudioGrid();
+  renderInspector();
+  renderHeaderMetrics();
+  renderClientsList();
+  renderServerInfo();
+}
+
+// Form & UI Event Listeners
+fActionType.addEventListener('change', () => {
+  renderActionParams(fActionType.value, {});
+});
+
+inspectorForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const page = getActivePage();
+  const btn = getButtonAtSlot(page, appState.selectedSlot);
+  if (!btn) return;
+  try {
+    btn.label = fLabel.value.trim();
+    btn.color = fColor.value;
+    btn.icon = fIcon.value.trim() || 'zap';
+    btn.widget = fWidget.value || undefined;
+    btn.action = readActionFromForm();
+    renderStudioGrid();
+    await persistConfig();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('btn-test-action').addEventListener('click', async () => {
+  try {
+    const action = readActionFromForm();
+    if (action.type === 'navigate') {
+      showToast('Acción de navegación (solo en el móvil)');
+      return;
+    }
+    const res = await api('/api/action', {
+      method: 'POST',
+      body: JSON.stringify({ action })
+    });
+    showToast(`✓ ${res.message}`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('btn-delete-tile').addEventListener('click', async () => {
+  const page = getActivePage();
+  if (!page || appState.selectedSlot === null) return;
+  page.buttons = page.buttons.filter((b) => Number(b.slot) !== Number(appState.selectedSlot));
+  appState.selectedSlot = null;
+  renderStudioGrid();
+  renderInspector();
+  await persistConfig();
+});
+
+pageNameInput.addEventListener('change', async () => {
+  const page = getActivePage();
+  if (!page) return;
+  page.name = pageNameInput.value.trim() || 'Página';
+  renderPagesList();
+  await persistConfig();
+});
+
+pageGridSelect.addEventListener('change', async () => {
+  const page = getActivePage();
+  if (!page) return;
+  const [cols, rows] = pageGridSelect.value.split('x').map(Number);
+  page.cols = cols;
+  page.rows = rows;
+  renderStudioGrid();
+  await persistConfig();
+});
+
+document.getElementById('btn-add-page').addEventListener('click', async () => {
+  const id = `page-${Date.now().toString(36)}`;
+  appState.config.pages.push({
+    id,
+    name: `Página ${appState.config.pages.length + 1}`,
+    icon: 'grid',
+    cols: 4,
+    rows: 3,
+    buttons: []
+  });
+  appState.activePageId = id;
+  appState.selectedSlot = null;
+  renderAll();
+  await persistConfig();
+});
+
+// Modals
+function openModal(id) {
+  document.getElementById(id).classList.remove('hidden');
+}
+function closeModal(id) {
+  document.getElementById(id).classList.add('hidden');
+}
+
+for (const el of document.querySelectorAll('[data-close]')) {
+  el.addEventListener('click', () => closeModal(el.dataset.close));
+}
+
+document.getElementById('btn-qr-modal').addEventListener('click', () => openModal('qr-modal'));
+document.getElementById('qr-mini-trigger').addEventListener('click', () => openModal('qr-modal'));
+
+document.getElementById('btn-obs-modal').addEventListener('click', () => {
+  const obsCfg = appState.config.obs || {};
+  document.getElementById('obs-enabled').checked = Boolean(obsCfg.enabled);
+  document.getElementById('obs-host').value = obsCfg.host || '127.0.0.1';
+  document.getElementById('obs-port').value = obsCfg.port || 4455;
+  document.getElementById('obs-password').value = obsCfg.password || '';
+  renderHeaderMetrics();
+  openModal('obs-modal');
+});
+
+document.getElementById('obs-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const payload = {
+      enabled: document.getElementById('obs-enabled').checked,
+      host: document.getElementById('obs-host').value.trim() || '127.0.0.1',
+      port: Number(document.getElementById('obs-port').value) || 4455,
+      password: document.getElementById('obs-password').value
+    };
+    const res = await api('/api/obs/settings', { method: 'POST', body: JSON.stringify(payload) });
+    appState.config.obs = payload;
+    appState.obs = res.obs;
+    renderHeaderMetrics();
+    closeModal('obs-modal');
+    showToast('Ajustes de OBS guardados');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('btn-copy-url').addEventListener('click', async () => {
+  if (!appState.serverInfo?.pairingUrl) return;
+  try {
+    await navigator.clipboard.writeText(appState.serverInfo.pairingUrl);
+    showToast('URL copiada al portapapeles');
+  } catch {
+    showToast('No se pudo copiar la URL', true);
+  }
+});
+
+document.getElementById('btn-regen-token').addEventListener('click', async () => {
+  if (!confirm('Al regenerar el código, tendrás que escanear el nuevo QR en tus móviles. ¿Continuar?')) return;
+  try {
+    const res = await api('/api/token/regenerate', { method: 'POST' });
+    appState.config.server.token = res.token;
+    appState.serverInfo.pairingUrl = res.pairingUrl;
+    appState.serverInfo.qrDataUrl = res.qrDataUrl;
+    renderServerInfo();
+    showToast('Nuevo código QR generado');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('btn-open-deck').addEventListener('click', () => {
+  const url = appState.serverInfo?.pairingUrl
+    ? `/deck/?token=${encodeURIComponent(appState.config.server.token)}`
+    : '/deck/';
+  window.open(url, '_blank', 'width=820,height=520');
+});
+
+document.getElementById('btn-export').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(appState.config, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'macdeck-config.json';
+  a.click();
+});
+
+document.getElementById('btn-import').addEventListener('click', () => {
+  document.getElementById('import-file').click();
+});
+
+document.getElementById('import-file').addEventListener('change', async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+    if (!Array.isArray(parsed.pages)) throw new Error('Archivo de configuración inválido');
+    appState.config = { ...appState.config, ...parsed };
+    appState.activePageId = appState.config.pages[0]?.id || null;
+    appState.selectedSlot = null;
+    renderAll();
+    await persistConfig();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+  e.target.value = '';
+});
+
+document.getElementById('btn-reset').addEventListener('click', async () => {
+  if (!confirm('¿Restaurar todos los botones y páginas predeterminadas?')) return;
+  try {
+    const res = await api('/api/config/reset', { method: 'POST' });
+    appState.config = res.config;
+    appState.activePageId = appState.config.pages[0]?.id || null;
+    appState.selectedSlot = null;
+    renderAll();
+    showToast('Botones predeterminados restaurados');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+function connectStudioWs() {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(`${proto}//${window.location.host}/ws?role=studio`);
+  ws.addEventListener('message', (event) => {
+    let msg;
+    try { msg = JSON.parse(event.data); } catch { return; }
+    if (msg.type === 'telemetry') {
+      appState.telemetry = msg.payload;
+      renderHeaderMetrics();
+    } else if (msg.type === 'obs_state') {
+      appState.obs = msg.payload;
+      renderHeaderMetrics();
+    } else if (msg.type === 'clients') {
+      appState.clients = msg.payload || [];
+      renderHeaderMetrics();
+      renderClientsList();
+    }
+  });
+  ws.addEventListener('close', () => setTimeout(connectStudioWs, 2500));
+}
+
+async function boot() {
+  initStaticPickers();
+  try {
+    const [stateRes, appsRes, lunaRes, ptRes] = await Promise.all([
+      api('/api/state'),
+      api('/api/apps'),
+      api('/api/luna/commands'),
+      api('/api/protools/commands')
+    ]);
+    appState.config = stateRes.config;
+    appState.serverInfo = stateRes.serverInfo;
+    appState.telemetry = stateRes.telemetry;
+    appState.obs = stateRes.obs;
+    appState.clients = stateRes.clients || [];
+    appState.apps = appsRes.apps || [];
+    appState.lunaCommands = lunaRes.commands || [];
+    appState.lunaProfiles = lunaRes.profiles || [];
+    appState.lunaProfile = lunaRes.profile || 'luna';
+    appState.proToolsCommands = ptRes.commands || [];
+    appState.activePageId = appState.config.pages[0]?.id || null;
+
+    document.getElementById('mac-apps-list').innerHTML = appState.apps
+      .map((a) => `<option value="${escapeHtml(a)}"></option>`)
+      .join('');
+
+    renderAll();
+    connectStudioWs();
+  } catch (err) {
+    showToast(`Error iniciando Studio: ${err.message}`, true);
+  }
+}
+
+boot();

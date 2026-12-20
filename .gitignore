@@ -1,0 +1,7 @@
+node_modules/
+data/config.json
+.DS_Store
+*.log
+macos/MacDeckMenuBar
+macos/MediaKeyHelper
+MacDeck.app/Contents/MacOS/MacDeckMenuBar

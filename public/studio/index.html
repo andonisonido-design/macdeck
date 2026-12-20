@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MacDeck Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/deck/icon.svg" />
+  <link rel="stylesheet" href="/studio/studio.css?v=4" />
+</head>
+<body>
+  <div class="studio-layout">
+    <!-- Top Bar -->
+    <header class="header">
+      <div class="brand">
+        <img src="/deck/icon.svg" alt="MacDeck" class="brand-logo" />
+        <div>
+          <h1>MacDeck Studio</h1>
+          <span id="host-sub" class="subtitle">Cargando servidor…</span>
+        </div>
+      </div>
+
+      <div class="header-metrics" id="header-metrics">
+        <span class="metric-pill" id="m-cpu">CPU --%</span>
+        <span class="metric-pill" id="m-ram">RAM --%</span>
+        <span class="metric-pill" id="m-vol">Vol --%</span>
+      </div>
+
+      <div class="header-actions">
+        <button id="btn-obs-modal" class="btn btn-ghost">
+          <span id="obs-dot" class="dot"></span>
+          OBS Studio
+        </button>
+        <button id="btn-qr-modal" class="btn btn-primary">
+          <span id="clients-dot" class="dot"></span>
+          Conectar Android (<span id="clients-count">0</span>)
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-column Workspace -->
+    <div class="workspace">
+      <!-- Left Sidebar: Pages & Quick QR -->
+      <aside class="sidebar-left">
+        <div class="panel-section">
+          <div class="section-head">
+            <h2>Páginas</h2>
+            <button id="btn-add-page" class="btn-small">+ Nueva</button>
+          </div>
+          <div id="pages-list" class="pages-list"></div>
+        </div>
+
+        <div class="panel-section qr-mini-card">
+          <div class="section-head">
+            <h2>Emparejar móvil</h2>
+            <button id="btn-copy-url" class="btn-small">Copiar URL</button>
+          </div>
+          <div class="qr-box" id="qr-mini-trigger" title="Haz clic para ampliar">
+            <img id="qr-mini-img" alt="Código QR MacDeck" />
+          </div>
+          <p class="qr-hint">Escanea con la cámara de tu Android en el mismo Wi-Fi. En Chrome pulsa <strong>Añadir a pantalla de inicio</strong>.</p>
+          <code id="pairing-url-text" class="url-code"></code>
+        </div>
+
+        <div class="panel-section">
+          <h2>Configuración</h2>
+          <div class="stack-buttons">
+            <button id="btn-open-deck" class="btn btn-ghost full">Probar vista móvil aquí</button>
+            <div class="row-2">
+              <button id="btn-export" class="btn btn-ghost">Exportar</button>
+              <button id="btn-import" class="btn btn-ghost">Importar</button>
+            </div>
+            <input type="file" id="import-file" accept=".json" hidden />
+            <button id="btn-reset" class="btn btn-danger-ghost full">Restaurar botones</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Center Canvas: Interactive Stream Deck Preview -->
+      <main class="canvas-area">
+        <div class="canvas-toolbar">
+          <div class="page-meta-controls">
+            <input id="page-name-input" type="text" class="input-inline" placeholder="Nombre de página" />
+            <label class="grid-picker">
+              Cuadrícula:
+              <select id="page-grid-select">
+                <option value="3x2">3 × 2 (6)</option>
+                <option value="4x2">4 × 2 (8)</option>
+                <option value="4x3">4 × 3 (12)</option>
+                <option value="5x3">5 × 3 (15)</option>
+                <option value="4x4">4 × 4 (16)</option>
+              </select>
+            </label>
+          </div>
+          <div class="canvas-hint">Arrastra los botones para reorganizarlos · Haz clic para editar</div>
+        </div>
+
+        <div class="deck-hardware-frame">
+          <div id="studio-grid" class="studio-grid"></div>
+        </div>
+
+        <div class="accessibility-tip">
+          <strong>Consejo macOS:</strong> Para atajos de teclado y texto rápido, asegúrate de conceder permiso en
+          <em>Ajustes del Sistema → Privacidad y seguridad → Accesibilidad</em> a Terminal / MacDeck.
+        </div>
+      </main>
+
+      <!-- Right Sidebar: Button Inspector -->
+      <aside class="sidebar-right">
+        <div id="inspector-empty" class="inspector-empty">
+          <p>Selecciona cualquier botón del panel (o una casilla vacía) para personalizar su icono, color, widget en vivo y acción en el Mac.</p>
+        </div>
+
+        <form id="inspector-form" class="inspector-form hidden">
+          <div class="section-head">
+            <h2 id="inspector-title">Editar botón</h2>
+            <button type="button" id="btn-delete-tile" class="btn-small danger">Vaciar</button>
+          </div>
+
+          <div class="field">
+            <label>Etiqueta</label>
+            <input type="text" id="f-label" placeholder="Ej. Play / Pausa" />
+          </div>
+
+          <div class="field">
+            <label>Color de acento</label>
+            <div class="color-row">
+              <div id="color-swatches" class="swatches"></div>
+              <input type="color" id="f-color" value="#2563eb" title="Color personalizado" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Icono (elige uno o escribe un emoji)</label>
+            <div class="row-inline">
+              <input type="text" id="f-icon" placeholder="zap o 🚀" />
+              <button type="button" id="btn-toggle-icons" class="btn-small">Galería</button>
+            </div>
+            <div id="icon-picker" class="icon-picker hidden"></div>
+          </div>
+
+          <div class="field">
+            <label>Widget con estado en vivo</label>
+            <select id="f-widget">
+              <option value="">Ninguno (botón normal)</option>
+              <option value="cpu">CPU del Mac (%)</option>
+              <option value="ram">Memoria RAM (% y GB)</option>
+              <option value="battery">Batería del Mac</option>
+              <option value="volume">Volumen / Silencio</option>
+              <option value="now_playing">Canción actual (Spotify / Música)</option>
+              <option value="clock">Reloj en vivo</option>
+              <option value="obs_status">Estado de OBS</option>
+              <option value="obs_stream">OBS Directo (piloto rojo)</option>
+              <option value="obs_record">OBS Grabando (piloto rojo)</option>
+              <option value="obs_scene">OBS Escena activa</option>
+            </select>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="field">
+            <label>Tipo de acción</label>
+            <select id="f-action-type">
+              <option value="media">Multimedia y Volumen</option>
+              <option value="luna">LUNA (todos los comandos)</option>
+              <option value="protools">Pro Tools (todos los comandos)</option>
+              <option value="open">Abrir App, Carpeta o Web</option>
+              <option value="hotkey">Atajo de teclado</option>
+              <option value="text">Escribir texto rápido</option>
+              <option value="shell">Comando de Terminal (zsh)</option>
+              <option value="applescript">AppleScript personalizado</option>
+              <option value="system">Acción de sistema macOS</option>
+              <option value="obs">Control de OBS Studio</option>
+              <option value="macro">Macro multi-paso</option>
+              <option value="navigate">Cambiar de página</option>
+            </select>
+          </div>
+
+          <div id="action-params" class="action-params"></div>
+
+          <div class="inspector-footer">
+            <button type="button" id="btn-test-action" class="btn btn-ghost">▶ Probar en Mac</button>
+            <button type="submit" class="btn btn-primary">Guardar botón</button>
+          </div>
+        </form>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Datalists for autocompletion -->
+  <datalist id="mac-apps-list"></datalist>
+  <datalist id="obs-scenes-list"></datalist>
+
+  <!-- QR Pairing Modal -->
+  <div id="qr-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Conectar móvil Android</h2>
+        <button class="modal-close" data-close="qr-modal">✕</button>
+      </div>
+      <div class="modal-body qr-modal-body">
+        <img id="qr-large-img" class="qr-large" alt="Código QR" />
+        <code id="qr-modal-url" class="url-code large"></code>
+        <ol class="steps-list">
+          <li>Conecta tu Android a la misma red Wi-Fi que este Mac.</li>
+          <li>Escanea este código QR con la cámara del móvil.</li>
+          <li>En Chrome, abre el menú <strong>⋮ → Añadir a pantalla de inicio</strong> para usarlo a pantalla completa como app nativa.</li>
+        </ol>
+        <div class="connected-section">
+          <h3>Dispositivos conectados</h3>
+          <div id="clients-list" class="clients-list"></div>
+        </div>
+        <div class="modal-actions">
+          <button id="btn-regen-token" class="btn btn-ghost">Regenerar código de seguridad</button>
+          <button class="btn btn-primary" data-close="qr-modal">Listo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- OBS Settings Modal -->
+  <div id="obs-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Ajustes de OBS Studio (WebSocket v5)</h2>
+        <button class="modal-close" data-close="obs-modal">✕</button>
+      </div>
+      <form id="obs-form" class="modal-body">
+        <p class="muted-text">En OBS Studio 28+, abre <strong>Herramientas → Ajustes del servidor WebSocket</strong> y activa el servidor.</p>
+        <label class="checkbox-row">
+          <input type="checkbox" id="obs-enabled" />
+          <span>Activar conexión automática con OBS</span>
+        </label>
+        <div class="row-2">
+          <div class="field">
+            <label>Host</label>
+            <input type="text" id="obs-host" value="127.0.0.1" />
+          </div>
+          <div class="field">
+            <label>Puerto</label>
+            <input type="number" id="obs-port" value="4455" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Contraseña del servidor WebSocket</label>
+          <input type="password" id="obs-password" placeholder="Déjalo vacío si no usa contraseña" />
+        </div>
+        <div id="obs-status-box" class="status-box">Estado: Desconectado</div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" data-close="obs-modal">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar y conectar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script type="module" src="/studio/studio.js?v=4"></script>
+</body>
+</html>

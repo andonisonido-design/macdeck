@@ -1,0 +1,16 @@
+{
+  "name": "macdeck",
+  "version": "1.0.0",
+  "description": "Stream Deck táctil para conectar un móvil Android a Mac o Windows por Wi-Fi (con Pro Tools, LUNA y OBS)",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "menubar": "./macos/MacDeckMenuBar",
+    "build:macos": "swiftc -O macos/MacDeckMenuBar.swift -o macos/MacDeckMenuBar -framework Cocoa && swiftc -O macos/MediaKeyHelper.swift -o macos/MediaKeyHelper -framework Foundation && mkdir -p MacDeck.app/Contents/MacOS && cp macos/MacDeckMenuBar MacDeck.app/Contents/MacOS/MacDeckMenuBar"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.18.0"
+  }
+}

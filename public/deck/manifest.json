@@ -1,0 +1,19 @@
+{
+  "name": "MacDeck",
+  "short_name": "MacDeck",
+  "description": "Stream Deck táctil para controlar tu Mac desde Android",
+  "start_url": "/deck/",
+  "scope": "/deck/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#05070b",
+  "theme_color": "#05070b",
+  "icons": [
+    {
+      "src": "/deck/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
