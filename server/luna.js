@@ -94,8 +94,67 @@ function categorizeCommand(id) {
   return 'Vistas, Ventanas y Sesión';
 }
 
-export function formatShortcutLabel(key, modifiers = []) {
+export function formatShortcutLabel(key, modifiers = [], platform = process.platform) {
   if (!key) return 'Sin tecla';
+  const isWin = platform === 'win32';
+
+  if (isWin) {
+    const winModOrder = ['ctrl', 'alt', 'win', 'shift'];
+    const normMods = (modifiers || []).map((m) => {
+      const low = String(m).toLowerCase();
+      if (low === 'command' || low === 'cmd' || low === 'ctrl' || low === 'control') return 'ctrl';
+      if (low === 'option' || low === 'alt') return 'alt';
+      if (low === 'win' || low === 'start' || low === 'meta') return 'win';
+      if (low === 'shift') return 'shift';
+      return low;
+    });
+    const uniqueMods = [...new Set(normMods)].sort((a, b) => {
+      const ia = winModOrder.indexOf(a);
+      const ib = winModOrder.indexOf(b);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+    const winModNames = { ctrl: 'Ctrl', alt: 'Alt', win: 'Win', shift: 'Shift' };
+    const winKeyLabels = {
+      space: 'Espacio',
+      return: 'Enter',
+      enter: 'Enter',
+      backspace: 'Backspace',
+      delete: 'Del',
+      forwarddelete: 'Del',
+      tab: 'Tab',
+      escape: 'Esc',
+      esc: 'Esc',
+      up: '↑',
+      down: '↓',
+      left: '←',
+      right: '→',
+      home: 'Inicio',
+      end: 'Fin',
+      pageup: 'RePág',
+      pagedown: 'AvPág',
+      num_pad_enter: 'Num Enter',
+      num_pad_equal: 'Num =',
+      num_pad_plus: 'Num +',
+      num_pad_minus: 'Num -',
+      num_pad_multiply: 'Num *',
+      num_pad_divide: 'Num /',
+      num_pad_decimal: 'Num .',
+      num_pad_0: 'Num 0',
+      num_pad_1: 'Num 1',
+      num_pad_2: 'Num 2',
+      num_pad_3: 'Num 3',
+      num_pad_4: 'Num 4',
+      num_pad_5: 'Num 5',
+      num_pad_6: 'Num 6',
+      num_pad_7: 'Num 7',
+      num_pad_8: 'Num 8',
+      num_pad_9: 'Num 9'
+    };
+    const k = winKeyLabels[String(key).toLowerCase()] || String(key).toUpperCase();
+    const parts = [...uniqueMods.map((m) => winModNames[m] || m), k];
+    return parts.join('+');
+  }
+
   const modSymbols = {
     control: '⌃',
     ctrl: '⌃',
@@ -103,7 +162,9 @@ export function formatShortcutLabel(key, modifiers = []) {
     alt: '⌥',
     shift: '⇧',
     command: '⌘',
-    cmd: '⌘'
+    cmd: '⌘',
+    win: '⌃',
+    start: '⌃'
   };
   const keyLabels = {
     space: 'Espacio',
@@ -111,8 +172,10 @@ export function formatShortcutLabel(key, modifiers = []) {
     enter: 'Return',
     backspace: '⌫',
     delete: '⌦',
+    forwarddelete: '⌦',
     tab: 'Tab',
     escape: 'Esc',
+    esc: 'Esc',
     up: '↑',
     down: '↓',
     left: '←',
@@ -121,6 +184,9 @@ export function formatShortcutLabel(key, modifiers = []) {
     num_pad_equal: 'Num =',
     num_pad_plus: 'Num +',
     num_pad_minus: 'Num -',
+    num_pad_multiply: 'Num *',
+    num_pad_divide: 'Num /',
+    num_pad_decimal: 'Num .',
     num_pad_0: 'Num 0',
     num_pad_1: 'Num 1',
     num_pad_2: 'Num 2',

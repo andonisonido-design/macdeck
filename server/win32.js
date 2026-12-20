@@ -80,37 +80,68 @@ const WIN_VK = {
   "'": 0xde
 };
 
-function resolveVkCode(key) {
+// Keys that require KEYEVENTF_EXTENDEDKEY (0x0001) in Win32 keybd_event
+// (Critical in Pro Tools: distinguishes Numpad Enter from Main Enter, and arrows/nav keys from Numpad)
+const WIN_EXTENDED_KEYS = new Set([
+  'num_pad_enter',
+  'num_pad_divide',
+  'left',
+  'up',
+  'right',
+  'down',
+  'home',
+  'end',
+  'pageup',
+  'pagedown',
+  'delete',
+  'forwarddelete',
+  'lwin',
+  'win',
+  'start',
+  'meta'
+]);
+
+function resolveKeySpec(key) {
   const lower = String(key || '').trim().toLowerCase();
   if (!lower) return null;
   if (Object.prototype.hasOwnProperty.call(WIN_VK, lower)) {
-    return WIN_VK[lower];
+    return { vk: WIN_VK[lower], extended: WIN_EXTENDED_KEYS.has(lower) };
   }
   if (/^[a-z0-9]$/.test(lower)) {
-    return lower.toUpperCase().charCodeAt(0);
+    return { vk: lower.toUpperCase().charCodeAt(0), extended: false };
   }
   return null;
 }
 
-function mapModifiersToWinVk(modifiers = [], isDaw = false) {
+function mapModifiersToWinSpecs(modifiers = [], isDaw = false) {
+  const seen = new Set();
   const out = [];
+  const pushMod = (vk, extended = false) => {
+    if (seen.has(vk)) return;
+    seen.add(vk);
+    out.push({ vk, extended });
+  };
+
   for (const raw of modifiers) {
     const m = String(raw).toLowerCase();
-    if (m === 'command' || m === 'cmd') {
-      // On Windows, Ctrl is the standard equivalent of macOS Cmd for apps & DAWs
-      out.push(0x11);
+    if (m === 'ctrl' || m === 'command' || m === 'cmd') {
+      pushMod(0x11, false); // VK_CONTROL
     } else if (m === 'shift') {
-      out.push(0x10);
-    } else if (m === 'option' || m === 'alt') {
-      out.push(0x12);
-    } else if (m === 'control' || m === 'ctrl') {
-      // In Pro Tools / LUNA on Windows, macOS Control maps to Win key when Cmd is also present, or Ctrl otherwise
-      out.push(isDaw && modifiers.some((x) => x === 'command' || x === 'cmd') ? 0x5b : 0x11);
-    } else if (m === 'win' || m === 'meta') {
-      out.push(0x5b);
+      pushMod(0x10, false); // VK_SHIFT
+    } else if (m === 'alt' || m === 'option') {
+      pushMod(0x12, false); // VK_MENU (Alt)
+    } else if (m === 'win' || m === 'start' || m === 'meta') {
+      pushMod(0x5b, true); // VK_LWIN (Start key in Pro Tools on Windows)
+    } else if (m === 'control') {
+      // Legacy Mac-format `control` (⌃): in Pro Tools on Windows, Mac Control maps to Start (Win) key
+      if (isDaw) {
+        pushMod(0x5b, true);
+      } else {
+        pushMod(0x11, false);
+      }
     }
   }
-  return [...new Set(out)];
+  return out;
 }
 
 async function runPowerShell(script, timeout = 8000) {
@@ -123,26 +154,112 @@ async function runPowerShell(script, timeout = 8000) {
   return stdout.trim();
 }
 
-export async function winSendKeyCombo(key, modifiers = [], isDaw = false) {
-  const vk = resolveVkCode(key);
-  if (vk === null) throw new Error(`Tecla no reconocida en Windows: ${key}`);
-  const modVks = mapModifiersToWinVk(modifiers, isDaw);
+function buildWinFocusSnippet(appName) {
+  const clean = String(appName || '').trim().replace(/"/g, '').replace(/'/g, '');
+  if (!clean) return '';
+  const compact = clean.replace(/\s+/g, '');
+  return `
+$p = Get-Process | Where-Object {
+  $_.MainWindowHandle -ne 0 -and (
+    $_.ProcessName -like "*${clean}*" -or
+    $_.ProcessName -like "*${compact}*" -or
+    $_.MainWindowTitle -like "*${clean}*"
+  )
+} | Select-Object -First 1
+if ($p) {
+  $targetHwnd = $p.MainWindowHandle
+  $fgHwnd = [MacDeckWin]::GetForegroundWindow()
+  if ($fgHwnd -ne $targetHwnd) {
+    if ([MacDeckWin]::IsIconic($targetHwnd)) {
+      [void][MacDeckWin]::ShowWindow($targetHwnd, 9)
+    }
+    $curTid = [MacDeckWin]::GetCurrentThreadId()
+    $fgPid = 0
+    $fgTid = [MacDeckWin]::GetWindowThreadProcessId($fgHwnd, [ref]$fgPid)
+    if ($fgTid -ne 0 -and $fgTid -ne $curTid) {
+      [void][MacDeckWin]::AttachThreadInput($curTid, $fgTid, $true)
+      [void][MacDeckWin]::SetForegroundWindow($targetHwnd)
+      [void][MacDeckWin]::AttachThreadInput($curTid, $fgTid, $false)
+    } else {
+      [void][MacDeckWin]::SetForegroundWindow($targetHwnd)
+    }
+    Start-Sleep -Milliseconds 90
+  }
+}
+`;
+}
 
-  const downLines = [...modVks, vk].map((code) => `[MacDeckWin]::keybd_event(${code}, 0, 0, [UIntPtr]::Zero)`).join('\n');
-  const upLines = [vk, ...modVks.slice().reverse()].map((code) => `[MacDeckWin]::keybd_event(${code}, 0, 2, [UIntPtr]::Zero)`).join('\n');
-
-  const ps = `
+const WIN_INPUT_CSHARP = `
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public class MacDeckWin {
-  [DllImport("user32.dll")]
-  public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint uCode, uint uMapType);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  public static void Down(byte vk, bool ext) {
+    byte scan = (byte)MapVirtualKey(vk, 0);
+    uint flags = ext ? 1u : 0u;
+    keybd_event(vk, scan, flags, UIntPtr.Zero);
+  }
+  public static void Up(byte vk, bool ext) {
+    byte scan = (byte)MapVirtualKey(vk, 0);
+    uint flags = (ext ? 1u : 0u) | 2u;
+    keybd_event(vk, scan, flags, UIntPtr.Zero);
+  }
 }
 "@
-${downLines}
-Start-Sleep -Milliseconds 25
-${upLines}
+`;
+
+function buildKeyPressLines(keySpec, modSpecs) {
+  const downLines = [...modSpecs, keySpec]
+    .map((s) => `[MacDeckWin]::Down(${s.vk}, $${s.extended ? 'true' : 'false'})`)
+    .join('\n');
+  const upLines = [keySpec, ...modSpecs.slice().reverse()]
+    .map((s) => `[MacDeckWin]::Up(${s.vk}, $${s.extended ? 'true' : 'false'})`)
+    .join('\n');
+  return `${downLines}\nStart-Sleep -Milliseconds 30\n${upLines}`;
+}
+
+export async function winSendKeyCombo(key, modifiers = [], isDaw = false, focusApp = null) {
+  const keySpec = resolveKeySpec(key);
+  if (!keySpec) throw new Error(`Tecla no reconocida en Windows: ${key}`);
+  const modSpecs = mapModifiersToWinSpecs(modifiers, isDaw);
+
+  const ps = `
+${WIN_INPUT_CSHARP}
+${focusApp ? buildWinFocusSnippet(focusApp) : ''}
+${buildKeyPressLines(keySpec, modSpecs)}
+`;
+  await runPowerShell(ps);
+}
+
+export async function winSendKeySequence(keys = [], isDaw = false, focusApp = null, delayMs = 55) {
+  if (!Array.isArray(keys) || keys.length === 0) {
+    throw new Error('Secuencia de teclas vacía');
+  }
+  const chunks = [];
+  for (let i = 0; i < keys.length; i++) {
+    const item = typeof keys[i] === 'string' ? { key: keys[i], modifiers: [] } : keys[i];
+    const keySpec = resolveKeySpec(item.key);
+    if (!keySpec) throw new Error(`Tecla no reconocida en Windows: ${item.key}`);
+    const modSpecs = mapModifiersToWinSpecs(item.modifiers || [], isDaw);
+    chunks.push(buildKeyPressLines(keySpec, modSpecs));
+    if (i < keys.length - 1) {
+      chunks.push(`Start-Sleep -Milliseconds ${delayMs}`);
+    }
+  }
+
+  const ps = `
+${WIN_INPUT_CSHARP}
+${focusApp ? buildWinFocusSnippet(focusApp) : ''}
+${chunks.join('\n')}
 `;
   await runPowerShell(ps);
 }
@@ -328,31 +445,9 @@ if ($pidOut -gt 0) { (Get-Process -Id $pidOut -ErrorAction SilentlyContinue).Pro
 }
 
 export async function winFocusApp(appName) {
-  const clean = String(appName || '').trim().replace(/"/g, '').replace(/'/g, '');
-  if (!clean) return;
-  const compact = clean.replace(/\s+/g, '');
-  const ps = `
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-public class WinFocus {
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
-}
-"@
-$p = Get-Process | Where-Object {
-  $_.MainWindowHandle -ne 0 -and (
-    $_.ProcessName -like "*${clean}*" -or
-    $_.ProcessName -like "*${compact}*" -or
-    $_.MainWindowTitle -like "*${clean}*"
-  )
-} | Select-Object -First 1
-if ($p) {
-  [void][WinFocus]::ShowWindow($p.MainWindowHandle, 9)
-  [void][WinFocus]::SetForegroundWindow($p.MainWindowHandle)
-  Start-Sleep -Milliseconds 110
-}
-`;
+  const snippet = buildWinFocusSnippet(appName);
+  if (!snippet) return;
+  const ps = `${WIN_INPUT_CSHARP}\n${snippet}`;
   await runPowerShell(ps, 4000).catch(() => {});
 }
 

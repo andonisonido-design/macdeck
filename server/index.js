@@ -223,6 +223,7 @@ const server = http.createServer(async (req, res) => {
         config,
         serverInfo: {
           port: PORT,
+          platform: process.platform,
           hostname: os.hostname().replace(/\.local$/, ''),
           lanIp: getPrimaryIp(),
           allIps: getLanIPs(),
@@ -240,7 +241,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/protools/commands') {
-      return sendJson(res, 200, { commands: listProToolsCommands() });
+      return sendJson(res, 200, { platform: process.platform, commands: listProToolsCommands() });
     }
 
     if (req.method === 'GET' && pathname === '/api/luna/commands') {

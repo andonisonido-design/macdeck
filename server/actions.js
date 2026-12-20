@@ -8,6 +8,7 @@ import { getLunaCommand, LUNA_KEY_CODES } from './luna.js';
 import { getProToolsCommand } from './protools.js';
 import {
   winSendKeyCombo,
+  winSendKeySequence,
   winMediaKey,
   winGetFrontmostApp,
   winFocusApp,
@@ -79,7 +80,9 @@ const MODIFIER_MAP = {
   option: 'option down',
   alt: 'option down',
   control: 'control down',
-  ctrl: 'control down'
+  ctrl: 'control down',
+  win: 'control down',
+  start: 'control down'
 };
 
 const DAW_APPS = [
@@ -289,12 +292,12 @@ async function focusAppByName(appName) {
   }
 }
 
-async function sendKeystrokeOrCode(key, modifiers = [], errorHint = 'enviar atajos', isDaw = false) {
+async function sendKeystrokeOrCode(key, modifiers = [], errorHint = 'enviar atajos', isDaw = false, winFocusTarget = null) {
   const cleanKey = String(key || '').trim();
   if (!cleanKey) throw new Error('Falta la tecla del atajo');
 
   if (IS_WIN) {
-    await winSendKeyCombo(cleanKey, modifiers, isDaw);
+    await winSendKeyCombo(cleanKey, modifiers, isDaw, winFocusTarget);
     return;
   }
 
@@ -325,6 +328,10 @@ async function sendKeystrokeOrCode(key, modifiers = [], errorHint = 'enviar ataj
 }
 
 async function handleHotkeyAction(action) {
+  if (IS_WIN) {
+    await sendKeystrokeOrCode(action.key, action.modifiers, 'enviar atajos', false, action.focusApp || null);
+    return action.focusApp ? `${action.focusApp}: Atajo enviado` : 'Atajo enviado';
+  }
   if (action.focusApp) {
     await focusAppByName(action.focusApp);
   }
@@ -434,13 +441,14 @@ async function handleSystemAction(action) {
 
 async function handleProToolsAction(action) {
   const focusApp = action.focusApp !== false;
-  if (focusApp) {
+  const winFocusTarget = IS_WIN && focusApp ? 'Pro Tools' : null;
+  if (!IS_WIN && focusApp) {
     await focusAppByName('Pro Tools');
   }
 
   // Per-button custom shortcut override
   if (action.customKey && String(action.customKey).trim()) {
-    await sendKeystrokeOrCode(action.customKey, action.customModifiers || [], 'controlar Pro Tools', true);
+    await sendKeystrokeOrCode(action.customKey, action.customModifiers || [], 'controlar Pro Tools', true, winFocusTarget);
     return `Pro Tools: ${action.customLabel || action.customKey}`;
   }
 
@@ -449,6 +457,10 @@ async function handleProToolsAction(action) {
 
   // Support multi-key sequences such as Memory Locations (Num . -> Num N -> Num .)
   if (Array.isArray(spec.sequence) && spec.sequence.length > 0) {
+    if (IS_WIN) {
+      await winSendKeySequence(spec.sequence, true, winFocusTarget, 55);
+      return `Pro Tools: ${spec.name}`;
+    }
     for (let i = 0; i < spec.sequence.length; i++) {
       await sendKeystrokeOrCode(spec.sequence[i], [], 'controlar Pro Tools', true);
       if (i < spec.sequence.length - 1) {
@@ -458,19 +470,20 @@ async function handleProToolsAction(action) {
     return `Pro Tools: ${spec.name}`;
   }
 
-  await sendKeystrokeOrCode(spec.key, spec.modifiers || [], 'controlar Pro Tools', true);
+  await sendKeystrokeOrCode(spec.key, spec.modifiers || [], 'controlar Pro Tools', true, winFocusTarget);
   return `Pro Tools: ${spec.name}`;
 }
 
 async function handleLunaAction(action, config) {
   const focusApp = action.focusApp !== false;
-  if (focusApp) {
+  const winFocusTarget = IS_WIN && focusApp ? 'LUNA' : null;
+  if (!IS_WIN && focusApp) {
     await focusAppByName('LUNA');
   }
 
   // Allow per-button custom key override so the user can map ANY LUNA shortcut freely
   if (action.customKey && String(action.customKey).trim()) {
-    await sendKeystrokeOrCode(action.customKey, action.customModifiers || [], 'controlar LUNA', true);
+    await sendKeystrokeOrCode(action.customKey, action.customModifiers || [], 'controlar LUNA', true, winFocusTarget);
     return `LUNA: ${action.customLabel || action.customKey}`;
   }
 
@@ -478,7 +491,7 @@ async function handleLunaAction(action, config) {
   const spec = getLunaCommand(action.command, profileId);
   if (!spec) throw new Error(`Comando de LUNA desconocido: ${action.command}`);
 
-  await sendKeystrokeOrCode(spec.key, spec.modifiers, 'controlar LUNA', true);
+  await sendKeystrokeOrCode(spec.key, spec.modifiers, 'controlar LUNA', true, winFocusTarget);
   return `LUNA: ${spec.name}`;
 }
 

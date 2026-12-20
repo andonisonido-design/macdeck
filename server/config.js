@@ -595,7 +595,7 @@ export function createDefaultConfig(existingToken = null) {
           {
             id: 'btn-pte-sep',
             slot: 0,
-            label: 'Separar (⌘E)',
+            label: 'Separar Clip',
             icon: 'zap',
             color: '#2563eb',
             action: { type: 'protools', command: 'separate_clip', focusApp: true }

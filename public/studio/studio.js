@@ -184,14 +184,64 @@ function renderClientsList() {
     .join('');
 }
 
+function isWindowsHost() {
+  return appState.serverInfo?.platform === 'win32';
+}
+
+function renderModifierCheckboxes(modsSet, isProTools = false) {
+  if (isWindowsHost()) {
+    const hasCtrl = modsSet.has('ctrl') || modsSet.has('command') || modsSet.has('cmd') || (!isProTools && modsSet.has('control'));
+    const hasShift = modsSet.has('shift');
+    const hasAlt = modsSet.has('alt') || modsSet.has('option');
+    const hasWin = modsSet.has('win') || modsSet.has('start') || modsSet.has('meta') || (isProTools && modsSet.has('control'));
+    return `
+      <label class="mod-chip"><input type="checkbox" value="ctrl" ${hasCtrl ? 'checked' : ''} /> Ctrl</label>
+      <label class="mod-chip"><input type="checkbox" value="shift" ${hasShift ? 'checked' : ''} /> Shift</label>
+      <label class="mod-chip"><input type="checkbox" value="alt" ${hasAlt ? 'checked' : ''} /> Alt</label>
+      <label class="mod-chip"><input type="checkbox" value="win" ${hasWin ? 'checked' : ''} /> ⊞ Win (Start)</label>
+    `;
+  }
+  const hasCmd = modsSet.has('command') || modsSet.has('cmd');
+  const hasShift = modsSet.has('shift');
+  const hasOpt = modsSet.has('option') || modsSet.has('alt');
+  const hasCtrl = modsSet.has('control') || modsSet.has('ctrl') || modsSet.has('win') || modsSet.has('start');
+  return `
+    <label class="mod-chip"><input type="checkbox" value="command" ${hasCmd ? 'checked' : ''} /> ⌘ Cmd</label>
+    <label class="mod-chip"><input type="checkbox" value="shift" ${hasShift ? 'checked' : ''} /> ⇧ Shift</label>
+    <label class="mod-chip"><input type="checkbox" value="option" ${hasOpt ? 'checked' : ''} /> ⌥ Opt</label>
+    <label class="mod-chip"><input type="checkbox" value="control" ${hasCtrl ? 'checked' : ''} /> ⌃ Ctrl</label>
+  `;
+}
+
+function applyPlatformLabels() {
+  if (!isWindowsHost()) return;
+  const osTip = document.getElementById('os-tip');
+  if (osTip) {
+    osTip.innerHTML =
+      '<strong>Consejo Windows (Pro Tools):</strong> Mantén <em>Bloq Num (NumLock)</em> activado para los comandos del teclado numérico (Grabar Num 3, Loop Num 4, Marcadores). En Pro Tools para Windows, <em>Win (Start)</em> equivale a <em>Control</em> de Mac.';
+  }
+  const testBtn = document.getElementById('btn-test-action');
+  if (testBtn) testBtn.textContent = '▶ Probar en PC';
+  const shellOpt = fActionType.querySelector('option[value="shell"]');
+  if (shellOpt) shellOpt.textContent = 'Comando de PowerShell (Windows)';
+  const sysOpt = fActionType.querySelector('option[value="system"]');
+  if (sysOpt) sysOpt.textContent = 'Acción de sistema Windows';
+  const cpuOpt = fWidget.querySelector('option[value="cpu"]');
+  if (cpuOpt) cpuOpt.textContent = 'CPU del PC (%)';
+  const batOpt = fWidget.querySelector('option[value="battery"]');
+  if (batOpt) batOpt.textContent = 'Batería del PC';
+}
+
 function renderServerInfo() {
   const info = appState.serverInfo;
   if (!info) return;
-  hostSub.textContent = `${info.hostname} · ${info.lanIp}:${info.port}`;
+  const osBadge = info.platform === 'win32' ? 'Windows' : info.platform === 'darwin' ? 'macOS' : info.platform || '';
+  hostSub.textContent = `${info.hostname}${osBadge ? ` (${osBadge})` : ''} · ${info.lanIp}:${info.port}`;
   qrMiniImg.src = info.qrDataUrl;
   qrLargeImg.src = info.qrDataUrl;
   pairingUrlText.textContent = info.pairingUrl;
   qrModalUrl.textContent = info.pairingUrl;
+  applyPlatformLabels();
 }
 
 function renderPagesList() {
@@ -436,10 +486,17 @@ function attachShortcutRecorder(buttonEl, containerEl, keyInputEl) {
       }
 
       const mods = new Set();
-      if (e.metaKey) mods.add('command');
-      if (e.shiftKey) mods.add('shift');
-      if (e.altKey) mods.add('option');
-      if (e.ctrlKey) mods.add('control');
+      if (isWindowsHost()) {
+        if (e.ctrlKey) mods.add('ctrl');
+        if (e.shiftKey) mods.add('shift');
+        if (e.altKey) mods.add('alt');
+        if (e.metaKey) mods.add('win');
+      } else {
+        if (e.metaKey) mods.add('command');
+        if (e.shiftKey) mods.add('shift');
+        if (e.altKey) mods.add('option');
+        if (e.ctrlKey) mods.add('control');
+      }
 
       for (const cb of containerEl.querySelectorAll('.mod-chip input[type="checkbox"]')) {
         cb.checked = mods.has(cb.value);
@@ -479,18 +536,22 @@ function renderActionParams(type, action = {}) {
 
   if (type === 'open') {
     const sub = action.subtype || 'app';
+    const appOptLabel = isWindowsHost() ? 'Aplicación de Windows' : 'Aplicación de macOS';
+    const placeholder = isWindowsHost()
+      ? 'Ej. Pro Tools, Chrome, C:\\Users\\..., https://...'
+      : 'Ej. Safari, ~/Downloads, https://...';
     actionParamsEl.innerHTML = `
       <div class="field">
         <label>Qué abrir</label>
         <select id="p-open-sub">
-          <option value="app" ${sub === 'app' ? 'selected' : ''}>Aplicación de macOS</option>
+          <option value="app" ${sub === 'app' ? 'selected' : ''}>${appOptLabel}</option>
           <option value="folder" ${sub === 'folder' ? 'selected' : ''}>Carpeta / Archivo</option>
           <option value="url" ${sub === 'url' ? 'selected' : ''}>Página Web (URL)</option>
         </select>
       </div>
       <div class="field">
         <label>Nombre de app, ruta o URL</label>
-        <input type="text" id="p-open-target" list="${sub === 'app' ? 'mac-apps-list' : ''}" placeholder="Ej. Safari, ~/Downloads, https://..." value="${escapeHtml(action.target || '')}" />
+        <input type="text" id="p-open-target" list="${sub === 'app' ? 'mac-apps-list' : ''}" placeholder="${placeholder}" value="${escapeHtml(action.target || '')}" />
       </div>
     `;
     document.getElementById('p-open-sub').addEventListener('change', (e) => {
@@ -506,10 +567,7 @@ function renderActionParams(type, action = {}) {
       <div class="field">
         <label>Modificadores</label>
         <div class="modifiers-grid" id="hotkey-mods-wrap">
-          <label class="mod-chip"><input type="checkbox" value="command" ${mods.has('command') || mods.has('cmd') ? 'checked' : ''} /> ⌘ Command</label>
-          <label class="mod-chip"><input type="checkbox" value="shift" ${mods.has('shift') ? 'checked' : ''} /> ⇧ Shift</label>
-          <label class="mod-chip"><input type="checkbox" value="option" ${mods.has('option') || mods.has('alt') ? 'checked' : ''} /> ⌥ Option</label>
-          <label class="mod-chip"><input type="checkbox" value="control" ${mods.has('control') || mods.has('ctrl') ? 'checked' : ''} /> ⌃ Control</label>
+          ${renderModifierCheckboxes(mods, false)}
         </div>
       </div>
       <div class="field">
@@ -544,10 +602,16 @@ function renderActionParams(type, action = {}) {
   }
 
   if (type === 'shell') {
+    const shellLabel = isWindowsHost()
+      ? 'Comando PowerShell (se ejecuta en tu PC)'
+      : 'Comando zsh (se ejecuta en tu Mac)';
+    const shellPlaceholder = isWindowsHost()
+      ? 'Ej. Start-Process explorer "$env:USERPROFILE\\Documents"'
+      : 'Ej. open -a Finder ~/Projects';
     actionParamsEl.innerHTML = `
       <div class="field">
-        <label>Comando zsh (se ejecuta en tu Mac)</label>
-        <textarea id="p-shell-cmd" placeholder="Ej. open -a Finder ~/Projects">${escapeHtml(action.command || '')}</textarea>
+        <label>${shellLabel}</label>
+        <textarea id="p-shell-cmd" placeholder="${shellPlaceholder}">${escapeHtml(action.command || '')}</textarea>
       </div>
     `;
     return;
@@ -632,10 +696,7 @@ function renderActionParams(type, action = {}) {
         </div>
         <button type="button" id="btn-rec-luna" class="btn-record">🎙️ Capturar teclas desde el teclado</button>
         <div class="modifiers-grid" id="luna-mods-wrap">
-          <label class="mod-chip"><input type="checkbox" value="command" ${customMods.has('command') || customMods.has('cmd') ? 'checked' : ''} /> ⌘ Cmd</label>
-          <label class="mod-chip"><input type="checkbox" value="shift" ${customMods.has('shift') ? 'checked' : ''} /> ⇧ Shift</label>
-          <label class="mod-chip"><input type="checkbox" value="option" ${customMods.has('option') || customMods.has('alt') ? 'checked' : ''} /> ⌥ Opt</label>
-          <label class="mod-chip"><input type="checkbox" value="control" ${customMods.has('control') || customMods.has('ctrl') ? 'checked' : ''} /> ⌃ Ctrl</label>
+          ${renderModifierCheckboxes(customMods, true)}
         </div>
         <div class="field">
           <label>Tecla personalizada (déjalo vacío para usar el comando de LUNA)</label>
@@ -770,10 +831,7 @@ function renderActionParams(type, action = {}) {
         </div>
         <button type="button" id="btn-rec-pt" class="btn-record">🎙️ Capturar teclas desde el teclado</button>
         <div class="modifiers-grid" id="pt-mods-wrap">
-          <label class="mod-chip"><input type="checkbox" value="command" ${customMods.has('command') || customMods.has('cmd') ? 'checked' : ''} /> ⌘ Cmd</label>
-          <label class="mod-chip"><input type="checkbox" value="shift" ${customMods.has('shift') ? 'checked' : ''} /> ⇧ Shift</label>
-          <label class="mod-chip"><input type="checkbox" value="option" ${customMods.has('option') || customMods.has('alt') ? 'checked' : ''} /> ⌥ Opt</label>
-          <label class="mod-chip"><input type="checkbox" value="control" ${customMods.has('control') || customMods.has('ctrl') ? 'checked' : ''} /> ⌃ Ctrl</label>
+          ${renderModifierCheckboxes(customMods, true)}
         </div>
         <div class="field">
           <label>Tecla personalizada (déjalo vacío para usar el comando de Pro Tools)</label>
@@ -829,12 +887,14 @@ function renderActionParams(type, action = {}) {
 
   if (type === 'system') {
     const cmd = action.command || 'lock_screen';
+    const sysLabel = isWindowsHost() ? 'Acción de Windows' : 'Acción de macOS';
+    const mcLabel = isWindowsHost() ? 'Vista de tareas (Win+Tab)' : 'Mission Control (ver ventanas)';
     actionParamsEl.innerHTML = `
       <div class="field">
-        <label>Acción de macOS</label>
+        <label>${sysLabel}</label>
         <select id="p-sys-cmd">
           <option value="lock_screen" ${cmd === 'lock_screen' ? 'selected' : ''}>Bloquear / Apagar pantalla</option>
-          <option value="mission_control" ${cmd === 'mission_control' ? 'selected' : ''}>Mission Control (ver ventanas)</option>
+          <option value="mission_control" ${cmd === 'mission_control' ? 'selected' : ''}>${mcLabel}</option>
           <option value="toggle_dark_mode" ${cmd === 'toggle_dark_mode' ? 'selected' : ''}>Alternar Modo Oscuro / Claro</option>
           <option value="empty_trash" ${cmd === 'empty_trash' ? 'selected' : ''}>Vaciar Papelera</option>
         </select>
