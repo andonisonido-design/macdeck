@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MacDeck Studio</title>
   <link rel="icon" type="image/svg+xml" href="/deck/icon.svg" />
-  <link rel="stylesheet" href="/studio/studio.css?v=5" />
+  <link rel="stylesheet" href="/studio/studio.css?v=6" />
 </head>
 <body>
   <div class="studio-layout">
@@ -26,6 +26,10 @@
       </div>
 
       <div class="header-actions">
+        <button id="btn-midi-modal" class="btn btn-ghost">
+          <span id="midi-dot" class="dot"></span>
+          MIDI (<span id="midi-count">0</span>)
+        </button>
         <button id="btn-obs-modal" class="btn btn-ghost">
           <span id="obs-dot" class="dot"></span>
           OBS Studio
@@ -170,12 +174,24 @@
               <option value="applescript">AppleScript personalizado</option>
               <option value="system">Acción de sistema macOS</option>
               <option value="obs">Control de OBS Studio</option>
+              <option value="midi">Enviar señal MIDI (Note / CC / PC / MMC)</option>
               <option value="macro">Macro multi-paso</option>
               <option value="navigate">Cambiar de página</option>
             </select>
           </div>
 
           <div id="action-params" class="action-params"></div>
+
+          <hr class="divider" />
+
+          <div class="custom-shortcut-box" id="midi-learn-box">
+            <div class="custom-shortcut-head">
+              <label style="font-size:11px;font-weight:700;color:#cbd5e1">Disparador físico MIDI (opcional)</label>
+              <button type="button" id="btn-midi-clear" class="btn-small">Quitar</button>
+            </div>
+            <button type="button" id="btn-midi-learn" class="btn-record">🎹 Aprender botón MIDI (MIDI Learn)</button>
+            <div id="midi-trigger-display" class="muted-text" style="font-size:11.5px">Sin asignar (usa auto-mapeo o MIDI Learn)</div>
+          </div>
 
           <div class="inspector-footer">
             <button type="button" id="btn-test-action" class="btn btn-ghost">▶ Probar en Mac</button>
@@ -212,6 +228,54 @@
         <div class="modal-actions">
           <button id="btn-regen-token" class="btn btn-ghost">Regenerar código de seguridad</button>
           <button class="btn btn-primary" data-close="qr-modal">Listo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MIDI Hardware & Virtual Port Modal -->
+  <div id="midi-modal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2>🎹 Dispositivos y Botoneras MIDI</h2>
+        <button class="modal-close" data-close="midi-modal">✕</button>
+      </div>
+      <div class="modal-body midi-modal-body">
+        <div class="midi-top-controls">
+          <label class="checkbox-row">
+            <input type="checkbox" id="midi-enabled" checked />
+            <span>Activar entrada MIDI y feedback LED</span>
+          </label>
+          <div class="midi-top-right">
+            <select id="midi-active-page" title="Página activa en botoneras físicas"></select>
+            <button type="button" id="btn-midi-rescan" class="btn-small">↻ Re-escanear USB</button>
+          </div>
+        </div>
+
+        <div id="midi-status-box" class="status-box">Iniciando motor MIDI…</div>
+
+        <div class="midi-section">
+          <h3>Controladores MIDI USB conectados</h3>
+          <div id="midi-devices-list" class="midi-devices-list"></div>
+        </div>
+
+        <div class="midi-section">
+          <div class="section-head">
+            <h3>Monitor MIDI en vivo</h3>
+            <span class="muted-text" style="font-size:11px">Pulsa cualquier pad o botón de tu aparato</span>
+          </div>
+          <div id="midi-monitor-log" class="midi-monitor-log">
+            <div class="muted-text">Esperando mensajes MIDI…</div>
+          </div>
+        </div>
+
+        <details class="midi-profiles-details">
+          <summary>Ver las 12+ botoneras MIDI compatibles con perfil integrado y LEDs</summary>
+          <div id="midi-profiles-catalog" class="midi-profiles-catalog"></div>
+        </details>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary" data-close="midi-modal">Listo</button>
         </div>
       </div>
     </div>
@@ -255,6 +319,6 @@
 
   <div id="toast" class="toast"></div>
 
-  <script type="module" src="/studio/studio.js?v=5"></script>
+  <script type="module" src="/studio/studio.js?v=6"></script>
 </body>
 </html>

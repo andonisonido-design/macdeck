@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server/index.js",
     "menubar": "./macos/MacDeckMenuBar",
-    "build:macos": "swiftc -O macos/MacDeckMenuBar.swift -o macos/MacDeckMenuBar -framework Cocoa && swiftc -O macos/MediaKeyHelper.swift -o macos/MediaKeyHelper -framework Foundation && mkdir -p MacDeck.app/Contents/MacOS && cp macos/MacDeckMenuBar MacDeck.app/Contents/MacOS/MacDeckMenuBar"
+    "build:macos": "swiftc -O macos/MacDeckMenuBar.swift -o macos/MacDeckMenuBar -framework Cocoa && swiftc -O macos/MediaKeyHelper.swift -o macos/MediaKeyHelper -framework Foundation && swiftc -O macos/MidiBridge.swift -o macos/MidiBridge -framework CoreMIDI -framework Foundation && mkdir -p MacDeck.app/Contents/MacOS && cp macos/MacDeckMenuBar MacDeck.app/Contents/MacOS/MacDeckMenuBar"
   },
   "dependencies": {
     "qrcode": "^1.5.4",

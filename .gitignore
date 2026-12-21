@@ -4,4 +4,5 @@ data/config.json
 *.log
 macos/MacDeckMenuBar
 macos/MediaKeyHelper
+macos/MidiBridge
 MacDeck.app/Contents/MacOS/MacDeckMenuBar

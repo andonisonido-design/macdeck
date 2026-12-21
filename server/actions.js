@@ -495,7 +495,7 @@ async function handleLunaAction(action, config) {
   return `LUNA: ${spec.name}`;
 }
 
-export async function executeAction(action, { obsClient, triggerTelemetryRefresh, config } = {}) {
+export async function executeAction(action, { obsClient, midiManager, triggerTelemetryRefresh, config } = {}) {
   if (!action || typeof action !== 'object') {
     throw new Error('Acción inválida');
   }
@@ -535,11 +535,15 @@ export async function executeAction(action, { obsClient, triggerTelemetryRefresh
       if (!obsClient) throw new Error('Cliente OBS no disponible');
       message = await obsClient.executeAction(action);
       break;
+    case 'midi':
+      if (!midiManager) throw new Error('Motor MIDI no disponible');
+      message = await midiManager.executeMidiAction(action);
+      break;
     case 'macro': {
       const steps = Array.isArray(action.steps) ? action.steps : [];
       if (steps.length === 0) throw new Error('Macro sin pasos');
       for (const step of steps) {
-        await executeAction(step, { obsClient, triggerTelemetryRefresh });
+        await executeAction(step, { obsClient, midiManager, triggerTelemetryRefresh, config });
         const delayMs = Number(step.delayMs) || 0;
         if (delayMs > 0) {
           await new Promise((r) => setTimeout(r, Math.min(delayMs, 10000)));

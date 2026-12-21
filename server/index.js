@@ -8,6 +8,7 @@ import { loadConfig, saveConfig, createDefaultConfig, generateToken, ROOT_DIR } 
 import { executeAction } from './actions.js';
 import { TelemetryMonitor } from './telemetry.js';
 import { ObsClient } from './obs.js';
+import { MidiManager } from './midi.js';
 import { listLunaCommands, LUNA_PROFILES } from './luna.js';
 import { listProToolsCommands } from './protools.js';
 import { listWindowsApps } from './win32.js';
@@ -185,10 +186,61 @@ function broadcast(type, payload, filterRole = null) {
 
 const obsClient = new ObsClient(config.obs, (obsState) => {
   broadcast('obs_state', obsState);
+  if (typeof midiManager !== 'undefined') midiManager.syncAllLeds();
 });
 
 const telemetry = new TelemetryMonitor((telState) => {
   broadcast('telemetry', telState);
+});
+
+const midiManager = new MidiManager({
+  getConfig: () => config,
+  getObsState: () => obsClient.getState(),
+  onTriggerButton: async (page, button, portName) => {
+    if (!button?.action) return;
+    if (button.action.type === 'navigate' && button.action.pageId) {
+      config.midi = { ...(config.midi || {}), activePageId: button.action.pageId };
+      saveConfig(config);
+      midiManager.syncAllLeds();
+      broadcast('midi_state', midiManager.getState(), 'studio');
+      return;
+    }
+    try {
+      const message = await executeAction(button.action, {
+        obsClient,
+        midiManager,
+        config,
+        triggerTelemetryRefresh: () => setTimeout(() => telemetry.poll(true), 250)
+      });
+      broadcast('midi_action_result', {
+        ok: true,
+        port: portName,
+        buttonLabel: button.label,
+        pageName: page.name,
+        message
+      }, 'studio');
+    } catch (err) {
+      broadcast('midi_action_result', {
+        ok: false,
+        port: portName,
+        buttonLabel: button.label,
+        pageName: page.name,
+        message: err.message || 'Error ejecutando acción MIDI'
+      }, 'studio');
+    }
+  },
+  onSwitchActivePage: (pageId) => {
+    config.midi = { ...(config.midi || {}), activePageId: pageId };
+    saveConfig(config);
+    midiManager.syncAllLeds();
+    broadcast('midi_state', midiManager.getState(), 'studio');
+  },
+  onStateChange: (midiState) => {
+    broadcast('midi_state', midiState, 'studio');
+  },
+  onMidiEvent: (ev) => {
+    broadcast('midi_event', ev, 'studio');
+  }
 });
 
 const server = http.createServer(async (req, res) => {
@@ -232,8 +284,50 @@ const server = http.createServer(async (req, res) => {
         },
         telemetry: telemetry.getState(),
         obs: obsClient.getState(),
+        midi: midiManager.getState(),
         clients: getConnectedDecksSummary()
       });
+    }
+
+    if (req.method === 'GET' && pathname === '/api/midi/state') {
+      return sendJson(res, 200, midiManager.getState());
+    }
+
+    if (req.method === 'POST' && pathname === '/api/midi/settings') {
+      if (!isLocalAddress(req.socket.remoteAddress)) {
+        return sendJson(res, 403, { error: 'Solo permitido desde este equipo' });
+      }
+      const body = await readJsonBody(req);
+      config.midi = {
+        enabled: body.enabled !== undefined ? Boolean(body.enabled) : (config.midi?.enabled !== false),
+        activePageId: body.activePageId !== undefined ? body.activePageId : config.midi?.activePageId,
+        devices: {
+          ...(config.midi?.devices || {}),
+          ...(body.devices || {})
+        }
+      };
+      saveConfig(config);
+      midiManager.syncAllLeds();
+      const state = midiManager.getState();
+      broadcast('midi_state', state, 'studio');
+      return sendJson(res, 200, { ok: true, midi: state });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/midi/rescan') {
+      if (!isLocalAddress(req.socket.remoteAddress)) {
+        return sendJson(res, 403, { error: 'Solo permitido desde este equipo' });
+      }
+      midiManager.rescan();
+      return sendJson(res, 200, { ok: true, midi: midiManager.getState() });
+    }
+
+    if (req.method === 'POST' && pathname === '/api/midi/led-test') {
+      if (!isLocalAddress(req.socket.remoteAddress)) {
+        return sendJson(res, 403, { error: 'Solo permitido desde este equipo' });
+      }
+      const body = await readJsonBody(req);
+      const message = midiManager.testDeviceLeds(body.portName, body.profileId);
+      return sendJson(res, 200, { ok: true, message });
     }
 
     if (req.method === 'GET' && pathname === '/api/apps') {
@@ -281,10 +375,16 @@ const server = http.createServer(async (req, res) => {
         ...body,
         server: { ...config.server, ...(body.server || {}) },
         obs: { ...config.obs, ...(body.obs || {}) },
+        midi: {
+          ...(config.midi || { enabled: true, devices: {} }),
+          ...(body.midi || {}),
+          devices: { ...(config.midi?.devices || {}), ...(body.midi?.devices || {}) }
+        },
         appearance: { ...config.appearance, ...(body.appearance || {}) }
       };
       saveConfig(config);
       broadcast('config', { pages: config.pages, appearance: config.appearance });
+      midiManager.syncAllLeds();
       return sendJson(res, 200, { ok: true, config });
     }
 
@@ -335,6 +435,7 @@ const server = http.createServer(async (req, res) => {
       const started = Date.now();
       const message = await executeAction(body.action, {
         obsClient,
+        midiManager,
         config,
         triggerTelemetryRefresh: () => telemetry.poll(true)
       });
@@ -420,6 +521,7 @@ wss.on('connection', (ws, req) => {
       try {
         const message = await executeAction(button.action, {
           obsClient,
+          midiManager,
           config,
           triggerTelemetryRefresh: () => setTimeout(() => telemetry.poll(true), 250)
         });
@@ -446,6 +548,7 @@ wss.on('connection', (ws, req) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   telemetry.start(2000);
+  midiManager.start();
   if (config.obs.enabled) {
     obsClient.connect();
   }
@@ -458,6 +561,7 @@ server.listen(PORT, '0.0.0.0', () => {
 
 function shutdown() {
   telemetry.stop();
+  midiManager.stop();
   obsClient.disconnect();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500);

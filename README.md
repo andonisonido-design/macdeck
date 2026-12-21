@@ -55,9 +55,13 @@ Convierte cualquier móvil Android en un **Stream Deck táctil** por Wi-Fi para 
   - Galería de iconos SVG + soporte para emojis + colores personalizados.
   - **Grabador de atajos (`🎙️ Capturar teclas`)** para mapear cualquier combinación de tu teclado (incluyendo `F1–F12`, flechas y teclado numérico `Num 0–9`).
   - Exportar / Importar configuración en JSON.
-- **Pro Tools (165 comandos)**:
+- **Pro Tools (165 comandos para macOS y Windows)**:
   - Transporte, grabación, QuickPunch, Loop, modos Shuffle/Slip/Spot/Grid, herramientas `F5–F10`, Clip Gain, Playlists, Fades, Strip Silence, **Memory Locations 1–8**, ventanas, Bounce Mix y MIDI.
-  - Traduce automáticamente `⌘ Cmd` → `Ctrl` y `⌥ Option` → `Alt` al ejecutarse en Windows.
+  - Mapa nativo en Windows: `Ctrl`, `Alt`, `Win (Start)` y `Shift`, incluyendo excepciones oficiales de Windows (`Ctrl+Enter`, `Ctrl+Tab`, `Num Enter` extendido).
+- **Compatibilidad MIDI Bidireccional (Botoneras físicas + Puerto MIDI Virtual)**:
+  - **Entrada MIDI (USB → MacDeck)**: conecta botoneras y pads MIDI por USB para disparar cualquier acción (Pro Tools, LUNA, OBS, macros, apps) con **MIDI Learn** en vivo, auto-mapeo de cuadrícula y **feedback de LEDs RGB sincronizados**.
+  - **Perfiles integrados (12+ aparatos)**: Novation Launchpad Mini MK3 / X / Pro MK3 / MK2 / S / Mini, Akai APC Mini MK2 y MK1, DJ TechTools Midi Fighter 3D / Spectra, Akai MPD218/226/232, Akai MPK Mini, Korg nanoPAD2, Behringer X-Touch Mini y Genérico (MIDI Learn).
+  - **Salida MIDI (Móvil / MacDeck → DAWs y hardware)**: envía **Note On/Off**, **Control Change (CC)** (con modo Toggle), **Program Change (PC)**, **MMC Transport** y **SysEx** a través del puerto virtual nativo **`MacDeck Virtual Out`** (CoreMIDI en macOS) o cualquier puerto físico / `loopMIDI` (Windows).
 - **Universal Audio LUNA**:
   - Detecta y carga automáticamente los 7 perfiles de atajos instalados en tu `LUNA` (LUNA, Pro Tools, Logic, Ableton Live, Cubase, Studio One, FL Studio) con buscador en tiempo real y personalización por botón.
 - **Multimedia y Sistema**:

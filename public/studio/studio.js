@@ -11,6 +11,9 @@ const appState = {
   serverInfo: null,
   telemetry: null,
   obs: null,
+  midi: null,
+  midiLearning: false,
+  editingMidiTrigger: null,
   clients: [],
   apps: [],
   lunaCommands: [],
@@ -27,6 +30,8 @@ const hostSub = document.getElementById('host-sub');
 const mCpu = document.getElementById('m-cpu');
 const mRam = document.getElementById('m-ram');
 const mVol = document.getElementById('m-vol');
+const midiDot = document.getElementById('midi-dot');
+const midiCount = document.getElementById('midi-count');
 const obsDot = document.getElementById('obs-dot');
 const clientsDot = document.getElementById('clients-dot');
 const clientsCount = document.getElementById('clients-count');
@@ -49,6 +54,9 @@ const fIcon = document.getElementById('f-icon');
 const fWidget = document.getElementById('f-widget');
 const fActionType = document.getElementById('f-action-type');
 const actionParamsEl = document.getElementById('action-params');
+const btnMidiLearn = document.getElementById('btn-midi-learn');
+const btnMidiClear = document.getElementById('btn-midi-clear');
+const midiTriggerDisplay = document.getElementById('midi-trigger-display');
 const swatchesEl = document.getElementById('color-swatches');
 const iconPickerEl = document.getElementById('icon-picker');
 
@@ -148,6 +156,10 @@ function renderHeaderMetrics() {
   clientsCount.textContent = String(count);
   clientsDot.classList.toggle('online', count > 0);
   obsDot.classList.toggle('online', Boolean(appState.obs?.connected));
+
+  const midiDevicesCount = appState.midi?.devices?.length || 0;
+  if (midiCount) midiCount.textContent = String(midiDevicesCount);
+  if (midiDot) midiDot.classList.toggle('online', Boolean(appState.midi?.ready) && (midiDevicesCount > 0 || Boolean(appState.midi?.virtualOut)));
 
   if (appState.obs?.scenes?.length) {
     document.getElementById('obs-scenes-list').innerHTML = appState.obs.scenes
@@ -312,6 +324,7 @@ function renderStudioGrid() {
     if (btn) {
       tile.style.setProperty('--accent', btn.color || '#334155');
       tile.innerHTML = `
+        ${btn.midiTrigger?.kind ? `<span class="slot-badge midi">MIDI</span>` : ''}
         ${btn.widget ? `<span class="slot-badge">LIVE</span>` : ''}
         <div class="slot-icon">${renderIcon(btn.icon || 'zap')}</div>
         <div class="slot-label">${escapeHtml(btn.label || 'Sin nombre')}</div>
@@ -403,8 +416,192 @@ function renderInspector() {
   highlightIconOption(fIcon.value);
   fWidget.value = btn.widget || '';
   fActionType.value = btn.action?.type || 'media';
+  stopMidiLearn();
+  appState.editingMidiTrigger = btn.midiTrigger ? { ...btn.midiTrigger } : null;
+  renderMidiTriggerDisplay();
 
   renderActionParams(fActionType.value, btn.action || {});
+}
+
+function formatMidiTriggerText(trig) {
+  if (!trig || !trig.kind) return 'Sin asignar (usa auto-mapeo o MIDI Learn)';
+  const ch = trig.channel ? `Canal ${trig.channel}` : 'Cualquier canal';
+  const kindLabel = trig.kind === 'note_on' || trig.kind === 'note'
+    ? `Nota ${trig.number}`
+    : trig.kind === 'cc'
+      ? `CC ${trig.number}`
+      : trig.kind === 'pc'
+        ? `Program Change ${trig.number}`
+        : `${trig.kind} ${trig.number}`;
+  return `🎹 ${ch} · ${kindLabel}${trig.port ? ` (${trig.port})` : ''}`;
+}
+
+function renderMidiTriggerDisplay() {
+  if (!midiTriggerDisplay) return;
+  midiTriggerDisplay.textContent = formatMidiTriggerText(appState.editingMidiTrigger);
+}
+
+function stopMidiLearn() {
+  appState.midiLearning = false;
+  if (btnMidiLearn) {
+    btnMidiLearn.classList.remove('recording');
+    btnMidiLearn.textContent = '🎹 Aprender botón MIDI (MIDI Learn)';
+  }
+}
+
+function renderMidiModal() {
+  const m = appState.midi;
+  const statusBox = document.getElementById('midi-status-box');
+  const devicesEl = document.getElementById('midi-devices-list');
+  const enabledCb = document.getElementById('midi-enabled');
+  const activePageSel = document.getElementById('midi-active-page');
+  const catalogEl = document.getElementById('midi-profiles-catalog');
+  if (!m || !statusBox || !devicesEl) return;
+
+  enabledCb.checked = m.enabled !== false;
+
+  const pages = appState.config?.pages || [];
+  activePageSel.innerHTML = pages
+    .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === m.activePageId ? 'selected' : ''}>Página hardware: ${escapeHtml(p.name)}</option>`)
+    .join('');
+
+  if (m.error) {
+    statusBox.textContent = `⚠ ${m.error}`;
+  } else if (m.virtualOut) {
+    statusBox.textContent = `✓ CoreMIDI activo · Puerto virtual listo: "${m.virtualOut}" (aparece en Pro Tools, LUNA, Ableton, Logic) · ${m.devices.length} controlador(es) USB`;
+  } else if (m.ready) {
+    statusBox.textContent = `✓ WinMM MIDI activo · ${m.devices.length} controlador(es) USB · ${m.outputs.length} salida(s) MIDI. (Para enviar MIDI virtual a DAWs en Windows, instala loopMIDI).`;
+  } else {
+    statusBox.textContent = 'Iniciando puente MIDI…';
+  }
+
+  if (!m.devices.length) {
+    devicesEl.innerHTML =
+      '<div class="muted-text" style="padding:8px">No hay botoneras o controladores MIDI USB enchufados ahora mismo. Conecta tu Launchpad, APC Mini, MPD, Midi Fighter o teclado USB y pulsa <strong>Re-escanear USB</strong>.</div>';
+  } else {
+    const profiles = m.profiles || [];
+    devicesEl.innerHTML = m.devices
+      .map(
+        (d) => `
+        <div class="midi-device-card" data-midi-port="${escapeHtml(d.portName)}">
+          <div class="midi-device-head">
+            <span class="midi-device-name">🎛️ ${escapeHtml(d.portName)}</span>
+            <span class="kbd-pill">${escapeHtml(d.ledType || 'MIDI')}</span>
+          </div>
+          <div class="midi-device-controls">
+            <select class="midi-dev-profile">
+              ${profiles
+                .map(
+                  (p) =>
+                    `<option value="${escapeHtml(p.id)}" ${p.id === d.profileId ? 'selected' : ''}>${escapeHtml(p.name)} (${p.grid.cols}×${p.grid.rows})</option>`
+                )
+                .join('')}
+            </select>
+            ${d.supportsLedFeedback ? `<button type="button" class="btn-small midi-btn-led-test">✨ Probar LEDs</button>` : ''}
+          </div>
+          <div class="midi-device-toggles">
+            <label class="checkbox-row">
+              <input type="checkbox" class="midi-dev-enabled" ${d.enabled ? 'checked' : ''} />
+              <span>Activo</span>
+            </label>
+            <label class="checkbox-row">
+              <input type="checkbox" class="midi-dev-automap" ${d.autoMap ? 'checked' : ''} />
+              <span>Auto-mapear cuadrícula</span>
+            </label>
+            ${
+              d.supportsLedFeedback
+                ? `<label class="checkbox-row">
+                    <input type="checkbox" class="midi-dev-leds" ${d.ledFeedback ? 'checked' : ''} />
+                    <span>Sincronizar LEDs</span>
+                  </label>`
+                : ''
+            }
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    for (const card of devicesEl.querySelectorAll('.midi-device-card')) {
+      const portName = card.dataset.midiPort;
+      const saveDev = async () => {
+        const payload = {
+          devices: {
+            [portName]: {
+              enabled: card.querySelector('.midi-dev-enabled').checked,
+              profileId: card.querySelector('.midi-dev-profile').value,
+              autoMap: card.querySelector('.midi-dev-automap').checked,
+              ledFeedback: card.querySelector('.midi-dev-leds')?.checked ?? false
+            }
+          }
+        };
+        try {
+          const res = await api('/api/midi/settings', { method: 'POST', body: JSON.stringify(payload) });
+          appState.midi = res.midi;
+          renderMidiModal();
+          renderHeaderMetrics();
+          showToast(`Perfil guardado para ${portName}`);
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      };
+      card.querySelector('.midi-dev-profile').addEventListener('change', saveDev);
+      card.querySelector('.midi-dev-enabled').addEventListener('change', saveDev);
+      card.querySelector('.midi-dev-automap').addEventListener('change', saveDev);
+      card.querySelector('.midi-dev-leds')?.addEventListener('change', saveDev);
+      card.querySelector('.midi-btn-led-test')?.addEventListener('click', async () => {
+        try {
+          const res = await api('/api/midi/led-test', {
+            method: 'POST',
+            body: JSON.stringify({
+              portName,
+              profileId: card.querySelector('.midi-dev-profile').value
+            })
+          });
+          showToast(res.message);
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+  }
+
+  renderMidiMonitorLog();
+
+  if (catalogEl && m.profiles) {
+    catalogEl.innerHTML = m.profiles
+      .map(
+        (p) => `
+        <div class="midi-profile-item">
+          <strong>${escapeHtml(p.name)}</strong>
+          <span>${p.grid.cols}×${p.grid.rows} · LED: ${escapeHtml(p.ledType)}</span>
+          <span>${escapeHtml(p.notes)}</span>
+        </div>
+      `
+      )
+      .join('');
+  }
+}
+
+function renderMidiMonitorLog() {
+  const logEl = document.getElementById('midi-monitor-log');
+  if (!logEl) return;
+  const events = appState.midi?.recentEvents || [];
+  if (!events.length) {
+    logEl.innerHTML = '<div class="muted-text">Esperando mensajes MIDI…</div>';
+    return;
+  }
+  logEl.innerHTML = events
+    .slice(0, 10)
+    .map(
+      (ev) => `
+      <div class="midi-log-row">
+        <span><span class="midi-log-tag">[${escapeHtml(ev.kind)}]</span> Ch ${ev.channel} · #${ev.number} · val ${ev.value}</span>
+        <span class="muted-text">${escapeHtml(ev.port)}</span>
+      </div>
+    `
+    )
+    .join('');
 }
 
 // Keyboard shortcut capture helper (captures modifiers + key including Numpad, F1-F12, arrows, Space, Return)
@@ -903,6 +1100,106 @@ function renderActionParams(type, action = {}) {
     return;
   }
 
+  if (type === 'midi') {
+    const cmd = action.command || 'note';
+    const port = action.port || '__virtual__';
+    const outputs = appState.midi?.outputs || [];
+    const portOptions = [
+      `<option value="__virtual__" ${port === '__virtual__' ? 'selected' : ''}>${
+        appState.midi?.virtualOut
+          ? `${escapeHtml(appState.midi.virtualOut)} (Puerto Virtual MacDeck)`
+          : 'Automático (loopMIDI / primer puerto disponible)'
+      }</option>`,
+      ...outputs
+        .filter((o) => !o.virtual)
+        .map(
+          (o) =>
+            `<option value="${escapeHtml(o.name)}" ${port === o.name ? 'selected' : ''}>${escapeHtml(o.name)}</option>`
+        )
+    ].join('');
+
+    actionParamsEl.innerHTML = `
+      <div class="field">
+        <label>Puerto MIDI de destino</label>
+        <select id="p-midi-port">${portOptions}</select>
+      </div>
+      <div class="field">
+        <label>Tipo de mensaje MIDI</label>
+        <select id="p-midi-cmd">
+          <option value="note" ${cmd === 'note' ? 'selected' : ''}>Nota MIDI (Note On / Off)</option>
+          <option value="cc" ${cmd === 'cc' ? 'selected' : ''}>Control Change (CC)</option>
+          <option value="pc" ${cmd === 'pc' ? 'selected' : ''}>Program Change (Cambiar preset)</option>
+          <option value="mmc" ${cmd === 'mmc' ? 'selected' : ''}>MMC Transporte (Play / Stop / Rec)</option>
+          <option value="sysex" ${cmd === 'sysex' ? 'selected' : ''}>SysEx personalizado (Hex)</option>
+        </select>
+      </div>
+      <div id="p-midi-subfields"></div>
+    `;
+
+    const subEl = document.getElementById('p-midi-subfields');
+    const cmdSel = document.getElementById('p-midi-cmd');
+    const renderSub = () => {
+      const c = cmdSel.value;
+      const ch = Number(action.channel) || 1;
+      if (c === 'note') {
+        subEl.innerHTML = `
+          <div class="row-2">
+            <div class="field"><label>Canal (1-16)</label><input type="number" id="p-midi-ch" min="1" max="16" value="${ch}" /></div>
+            <div class="field"><label>Nota (0-127)</label><input type="number" id="p-midi-note" min="0" max="127" value="${Number(action.note ?? 60)}" /></div>
+          </div>
+          <div class="row-2">
+            <div class="field"><label>Velocidad (1-127)</label><input type="number" id="p-midi-vel" min="1" max="127" value="${Number(action.velocity ?? 127)}" /></div>
+            <div class="field"><label>Duración (ms)</label><input type="number" id="p-midi-dur" min="0" max="3000" value="${Number(action.durationMs ?? 120)}" /></div>
+          </div>
+        `;
+      } else if (c === 'cc') {
+        subEl.innerHTML = `
+          <div class="row-2">
+            <div class="field"><label>Canal (1-16)</label><input type="number" id="p-midi-ch" min="1" max="16" value="${ch}" /></div>
+            <div class="field"><label>Número CC (0-127)</label><input type="number" id="p-midi-cc" min="0" max="127" value="${Number(action.cc ?? 1)}" /></div>
+          </div>
+          <div class="field"><label>Valor (0-127)</label><input type="number" id="p-midi-val" min="0" max="127" value="${Number(action.value ?? 127)}" /></div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="p-midi-toggle" ${action.toggle ? 'checked' : ''} />
+            <span>Alternar (Toggle 0 ↔ Valor en cada pulsación)</span>
+          </label>
+        `;
+      } else if (c === 'pc') {
+        subEl.innerHTML = `
+          <div class="row-2">
+            <div class="field"><label>Canal (1-16)</label><input type="number" id="p-midi-ch" min="1" max="16" value="${ch}" /></div>
+            <div class="field"><label>Programa / Preset (0-127)</label><input type="number" id="p-midi-prog" min="0" max="127" value="${Number(action.program ?? 0)}" /></div>
+          </div>
+        `;
+      } else if (c === 'mmc') {
+        const mmc = action.mmc || 'play';
+        subEl.innerHTML = `
+          <div class="field">
+            <label>Orden de transporte MMC</label>
+            <select id="p-midi-mmc">
+              <option value="play" ${mmc === 'play' ? 'selected' : ''}>Play</option>
+              <option value="stop" ${mmc === 'stop' ? 'selected' : ''}>Stop</option>
+              <option value="record" ${mmc === 'record' ? 'selected' : ''}>Grabar (Record Strobe)</option>
+              <option value="pause" ${mmc === 'pause' ? 'selected' : ''}>Pausa</option>
+              <option value="rewind" ${mmc === 'rewind' ? 'selected' : ''}>Rebobinar</option>
+              <option value="fast_forward" ${mmc === 'fast_forward' ? 'selected' : ''}>Avance rápido</option>
+            </select>
+          </div>
+        `;
+      } else if (c === 'sysex') {
+        subEl.innerHTML = `
+          <div class="field">
+            <label>Bytes SysEx (hexadecimal separado por espacios)</label>
+            <input type="text" id="p-midi-sysex" placeholder="Ej. F0 7F 7F 06 02 F7" value="${escapeHtml(action.sysex || '')}" />
+          </div>
+        `;
+      }
+    };
+    renderSub();
+    cmdSel.addEventListener('change', renderSub);
+    return;
+  }
+
   if (type === 'obs') {
     const cmd = action.command || 'switch_scene';
     actionParamsEl.innerHTML = `
@@ -1037,6 +1334,55 @@ function readActionFromForm() {
   if (type === 'system') {
     return { type, command: document.getElementById('p-sys-cmd').value };
   }
+  if (type === 'midi') {
+    const command = document.getElementById('p-midi-cmd').value;
+    const port = document.getElementById('p-midi-port').value;
+    if (command === 'note') {
+      return {
+        type,
+        port,
+        command,
+        channel: Number(document.getElementById('p-midi-ch').value) || 1,
+        note: Number(document.getElementById('p-midi-note').value) || 60,
+        velocity: Number(document.getElementById('p-midi-vel').value) || 127,
+        durationMs: Number(document.getElementById('p-midi-dur').value) || 120
+      };
+    }
+    if (command === 'cc') {
+      return {
+        type,
+        port,
+        command,
+        channel: Number(document.getElementById('p-midi-ch').value) || 1,
+        cc: Number(document.getElementById('p-midi-cc').value) || 1,
+        value: Number(document.getElementById('p-midi-val').value) ?? 127,
+        toggle: document.getElementById('p-midi-toggle').checked
+      };
+    }
+    if (command === 'pc') {
+      return {
+        type,
+        port,
+        command,
+        channel: Number(document.getElementById('p-midi-ch').value) || 1,
+        program: Number(document.getElementById('p-midi-prog').value) || 0
+      };
+    }
+    if (command === 'mmc') {
+      return {
+        type,
+        port,
+        command,
+        mmc: document.getElementById('p-midi-mmc').value
+      };
+    }
+    return {
+      type,
+      port,
+      command: 'sysex',
+      sysex: document.getElementById('p-midi-sysex').value.trim()
+    };
+  }
   if (type === 'obs') {
     return {
       type,
@@ -1082,6 +1428,12 @@ inspectorForm.addEventListener('submit', async (e) => {
     btn.icon = fIcon.value.trim() || 'zap';
     btn.widget = fWidget.value || undefined;
     btn.action = readActionFromForm();
+    if (appState.editingMidiTrigger?.kind) {
+      btn.midiTrigger = { ...appState.editingMidiTrigger };
+    } else {
+      delete btn.midiTrigger;
+    }
+    stopMidiLearn();
     renderStudioGrid();
     await persistConfig();
   } catch (err) {
@@ -1164,6 +1516,67 @@ for (const el of document.querySelectorAll('[data-close]')) {
 
 document.getElementById('btn-qr-modal').addEventListener('click', () => openModal('qr-modal'));
 document.getElementById('qr-mini-trigger').addEventListener('click', () => openModal('qr-modal'));
+
+document.getElementById('btn-midi-modal').addEventListener('click', () => {
+  renderMidiModal();
+  openModal('midi-modal');
+});
+
+document.getElementById('midi-enabled').addEventListener('change', async (e) => {
+  try {
+    const res = await api('/api/midi/settings', {
+      method: 'POST',
+      body: JSON.stringify({ enabled: e.target.checked })
+    });
+    appState.midi = res.midi;
+    renderMidiModal();
+    renderHeaderMetrics();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('midi-active-page').addEventListener('change', async (e) => {
+  try {
+    const res = await api('/api/midi/settings', {
+      method: 'POST',
+      body: JSON.stringify({ activePageId: e.target.value })
+    });
+    appState.midi = res.midi;
+    showToast('Página sincronizada en las botoneras MIDI');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+document.getElementById('btn-midi-rescan').addEventListener('click', async () => {
+  try {
+    const res = await api('/api/midi/rescan', { method: 'POST' });
+    appState.midi = res.midi;
+    renderMidiModal();
+    renderHeaderMetrics();
+    showToast('Puertos MIDI actualizados');
+  } catch (err) {
+    showToast(err.message, true);
+  }
+});
+
+btnMidiLearn.addEventListener('click', () => {
+  if (appState.midiLearning) {
+    stopMidiLearn();
+    return;
+  }
+  appState.midiLearning = true;
+  btnMidiLearn.classList.add('recording');
+  btnMidiLearn.textContent = '⏺ Pulsa ahora un botón o pad en tu controlador MIDI…';
+});
+
+btnMidiClear.addEventListener('click', () => {
+  stopMidiLearn();
+  appState.editingMidiTrigger = null;
+  renderMidiTriggerDisplay();
+  showToast('Disparador MIDI quitado (pulsa Guardar botón)');
+});
 
 document.getElementById('btn-obs-modal').addEventListener('click', () => {
   const obsCfg = appState.config.obs || {};
@@ -1282,6 +1695,36 @@ function connectStudioWs() {
     } else if (msg.type === 'obs_state') {
       appState.obs = msg.payload;
       renderHeaderMetrics();
+    } else if (msg.type === 'midi_state') {
+      appState.midi = msg.payload;
+      renderHeaderMetrics();
+      if (!document.getElementById('midi-modal').classList.contains('hidden')) {
+        renderMidiModal();
+      }
+    } else if (msg.type === 'midi_event') {
+      const ev = msg.payload;
+      if (appState.midi) {
+        appState.midi.recentEvents = [ev, ...(appState.midi.recentEvents || [])].slice(0, 12);
+        renderMidiMonitorLog();
+      }
+      const isPress =
+        (ev.kind === 'note_on' && (ev.value ?? 0) > 0) ||
+        (ev.kind === 'cc' && (ev.value ?? 0) >= 64) ||
+        ev.kind === 'pc';
+      if (appState.midiLearning && isPress) {
+        appState.editingMidiTrigger = {
+          kind: ev.kind,
+          channel: ev.channel || 1,
+          number: ev.number ?? 0,
+          port: ev.port || ''
+        };
+        stopMidiLearn();
+        renderMidiTriggerDisplay();
+        showToast(`MIDI capturado: ${formatMidiTriggerText(appState.editingMidiTrigger)} (pulsa Guardar botón)`);
+      }
+    } else if (msg.type === 'midi_action_result') {
+      const r = msg.payload;
+      showToast(`🎹 ${r.buttonLabel}: ${r.message}`, !r.ok);
     } else if (msg.type === 'clients') {
       appState.clients = msg.payload || [];
       renderHeaderMetrics();
@@ -1304,6 +1747,7 @@ async function boot() {
     appState.serverInfo = stateRes.serverInfo;
     appState.telemetry = stateRes.telemetry;
     appState.obs = stateRes.obs;
+    appState.midi = stateRes.midi;
     appState.clients = stateRes.clients || [];
     appState.apps = appsRes.apps || [];
     appState.lunaCommands = lunaRes.commands || [];

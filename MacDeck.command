@@ -9,7 +9,7 @@ if [[ ! -d "$DIR/node_modules" ]]; then
 fi
 
 # Recompile macOS binaries if missing
-if [[ ! -x "$DIR/macos/MacDeckMenuBar" || ! -x "$DIR/macos/MediaKeyHelper" || ! -x "$DIR/MacDeck.app/Contents/MacOS/MacDeckMenuBar" ]]; then
+if [[ ! -x "$DIR/macos/MacDeckMenuBar" || ! -x "$DIR/macos/MediaKeyHelper" || ! -x "$DIR/macos/MidiBridge" || ! -x "$DIR/MacDeck.app/Contents/MacOS/MacDeckMenuBar" ]]; then
   echo "Compilando utilidades nativas de macOS..."
   npm run build:macos
   mkdir -p "$DIR/MacDeck.app/Contents/MacOS"
