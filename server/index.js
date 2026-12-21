@@ -229,6 +229,24 @@ const midiManager = new MidiManager({
       }, 'studio');
     }
   },
+  onControlAction: async (action) => {
+    try {
+      await executeAction(action, {
+        obsClient,
+        midiManager,
+        config,
+        triggerTelemetryRefresh: () => setTimeout(() => telemetry.poll(true), 200)
+      });
+    } catch {}
+  },
+  onObsVolume: async (inputName, norm) => {
+    try {
+      await obsClient.setInputVolume(inputName, norm);
+    } catch {}
+  },
+  onControlValue: (val) => {
+    broadcast('midi_control_value', val, 'studio');
+  },
   onSwitchActivePage: (pageId) => {
     config.midi = { ...(config.midi || {}), activePageId: pageId };
     saveConfig(config);
@@ -304,7 +322,8 @@ const server = http.createServer(async (req, res) => {
         devices: {
           ...(config.midi?.devices || {}),
           ...(body.devices || {})
-        }
+        },
+        controls: Array.isArray(body.controls) ? body.controls : (config.midi?.controls || [])
       };
       saveConfig(config);
       midiManager.syncAllLeds();
@@ -376,9 +395,10 @@ const server = http.createServer(async (req, res) => {
         server: { ...config.server, ...(body.server || {}) },
         obs: { ...config.obs, ...(body.obs || {}) },
         midi: {
-          ...(config.midi || { enabled: true, devices: {} }),
+          ...(config.midi || { enabled: true, devices: {}, controls: [] }),
           ...(body.midi || {}),
-          devices: { ...(config.midi?.devices || {}), ...(body.midi?.devices || {}) }
+          devices: { ...(config.midi?.devices || {}), ...(body.midi?.devices || {}) },
+          controls: Array.isArray(body.midi?.controls) ? body.midi.controls : (config.midi?.controls || [])
         },
         appearance: { ...config.appearance, ...(body.appearance || {}) }
       };

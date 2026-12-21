@@ -13,6 +13,8 @@ const appState = {
   obs: null,
   midi: null,
   midiLearning: false,
+  midiControlLearnId: null,
+  midiActiveTab: 'devices',
   editingMidiTrigger: null,
   clients: [],
   apps: [],
@@ -165,6 +167,14 @@ function renderHeaderMetrics() {
     document.getElementById('obs-scenes-list').innerHTML = appState.obs.scenes
       .map((s) => `<option value="${escapeHtml(s)}"></option>`)
       .join('');
+  }
+  if (appState.obs?.inputs?.length) {
+    const obsInputsEl = document.getElementById('obs-inputs-list');
+    if (obsInputsEl) {
+      obsInputsEl.innerHTML = appState.obs.inputs
+        .map((s) => `<option value="${escapeHtml(s)}"></option>`)
+        .join('');
+    }
   }
 
   const obsBox = document.getElementById('obs-status-box');
@@ -580,6 +590,242 @@ function renderMidiModal() {
       `
       )
       .join('');
+  }
+
+  renderMidiControlsTab();
+}
+
+function getMidiControlsList() {
+  if (!appState.config.midi) appState.config.midi = { enabled: true, devices: {}, controls: [] };
+  if (!Array.isArray(appState.config.midi.controls)) appState.config.midi.controls = [];
+  return appState.config.midi.controls;
+}
+
+async function saveMidiControls() {
+  const controls = getMidiControlsList();
+  try {
+    const res = await api('/api/midi/settings', {
+      method: 'POST',
+      body: JSON.stringify({ controls })
+    });
+    appState.midi = res.midi;
+    const countEl = document.getElementById('midi-controls-count');
+    if (countEl) countEl.textContent = String(controls.length);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderMidiControlsTab() {
+  const listEl = document.getElementById('midi-controls-list');
+  const countEl = document.getElementById('midi-controls-count');
+  const presetSel = document.getElementById('midi-control-preset-select');
+  if (!listEl) return;
+
+  const controls = getMidiControlsList();
+  if (countEl) countEl.textContent = String(controls.length);
+
+  if (presetSel && appState.midi?.profiles) {
+    const withPresets = appState.midi.profiles.filter((p) => p.hasDefaultControls);
+    const prevVal = presetSel.value;
+    presetSel.innerHTML = withPresets
+      .map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)} (${p.defaultControls.length})</option>`)
+      .join('');
+    if (prevVal && withPresets.some((p) => p.id === prevVal)) presetSel.value = prevVal;
+  }
+
+  if (!controls.length) {
+    listEl.innerHTML =
+      '<div class="muted-text" style="padding:10px;text-align:center">Todavía no has configurado ningún knob ni fader. Pulsa <strong>+ Añadir Knob / Fader</strong> o carga un <strong>preset</strong> de tu controlador.</div>';
+    return;
+  }
+
+  const runtimeMap = new Map((appState.midi?.controls || []).map((c) => [c.id, c.currentPercent]));
+  const outputs = appState.midi?.outputs || [];
+
+  listEl.innerHTML = controls
+    .map((ctrl) => {
+      const pct = runtimeMap.get(ctrl.id);
+      const isLearning = appState.midiControlLearnId === ctrl.id;
+      const mode = ctrl.mode || (ctrl.kind === 'pitch_bend' ? 'pitch_bend' : 'absolute');
+      const target = ctrl.target || 'system_volume';
+      const srcBadge =
+        ctrl.kind === 'pitch_bend'
+          ? `Pitch Bend · Ch ${ctrl.channel || 1}`
+          : `CC ${ctrl.number ?? 0} · Ch ${ctrl.channel || 1}`;
+
+      let extraFields = '';
+      if (target === 'obs_input_volume') {
+        extraFields = `
+          <label class="mini-lbl">Fuente de audio OBS
+            <input type="text" class="mc-input-name" list="obs-inputs-list" placeholder="Ej. Mic/Aux, Desktop Audio" value="${escapeHtml(ctrl.inputName || 'Mic/Aux')}" />
+          </label>
+        `;
+      } else if (target === 'daw_zoom_h' || target === 'daw_track_height' || target === 'daw_nudge') {
+        extraFields = `
+          <div class="midi-ctrl-grid-2">
+            <label class="mini-lbl">DAW objetivo
+              <select class="mc-daw">
+                <option value="protools" ${ctrl.daw !== 'luna' ? 'selected' : ''}>Pro Tools</option>
+                <option value="luna" ${ctrl.daw === 'luna' ? 'selected' : ''}>Universal Audio LUNA</option>
+              </select>
+            </label>
+            <label class="mini-lbl">Sensibilidad (pasos)
+              <input type="number" class="mc-sens" min="1" max="20" value="${Number(ctrl.sensitivity || (mode.startsWith('relative_') ? 1 : 4))}" />
+            </label>
+          </div>
+        `;
+      } else if (target === 'daw_clip_gain') {
+        extraFields = `
+          <label class="mini-lbl">Sensibilidad (pasos)
+            <input type="number" class="mc-sens" min="1" max="20" value="${Number(ctrl.sensitivity || (mode.startsWith('relative_') ? 1 : 4))}" />
+          </label>
+        `;
+      } else if (target === 'midi_cc_out') {
+        const outOpts = [
+          `<option value="__virtual__" ${(ctrl.outPort || '__virtual__') === '__virtual__' ? 'selected' : ''}>${
+            appState.midi?.virtualOut ? `${escapeHtml(appState.midi.virtualOut)} (Virtual)` : 'Automático / loopMIDI'
+          }</option>`,
+          ...outputs
+            .filter((o) => !o.virtual)
+            .map((o) => `<option value="${escapeHtml(o.name)}" ${ctrl.outPort === o.name ? 'selected' : ''}>${escapeHtml(o.name)}</option>`)
+        ].join('');
+        extraFields = `
+          <div class="midi-ctrl-grid">
+            <label class="mini-lbl">Puerto destino<select class="mc-out-port">${outOpts}</select></label>
+            <label class="mini-lbl">Canal salida<input type="number" class="mc-out-ch" min="1" max="16" value="${Number(ctrl.outChannel || 1)}" /></label>
+            <label class="mini-lbl">CC salida<input type="number" class="mc-out-cc" min="0" max="127" value="${Number(ctrl.outCc ?? 1)}" /></label>
+          </div>
+          <div class="midi-ctrl-grid-2">
+            <label class="mini-lbl">Valor mínimo (0–127)<input type="number" class="mc-out-min" min="0" max="127" value="${Number(ctrl.outMin ?? 0)}" /></label>
+            <label class="mini-lbl">Valor máximo (0–127)<input type="number" class="mc-out-max" min="0" max="127" value="${Number(ctrl.outMax ?? 127)}" /></label>
+          </div>
+        `;
+      } else if (target === 'key_pair') {
+        extraFields = `
+          <div class="midi-ctrl-grid">
+            <label class="mini-lbl">Tecla al bajar / izq.
+              <input type="text" class="mc-key-down" placeholder="Ej. left, down, [" value="${escapeHtml(ctrl.keyDown || 'left')}" />
+            </label>
+            <label class="mini-lbl">Tecla al subir / der.
+              <input type="text" class="mc-key-up" placeholder="Ej. right, up, ]" value="${escapeHtml(ctrl.keyUp || 'right')}" />
+            </label>
+            <label class="mini-lbl">App al frente (opcional)
+              <input type="text" class="mc-focus-app" list="mac-apps-list" placeholder="Ej. Pro Tools" value="${escapeHtml(ctrl.focusApp || '')}" />
+            </label>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="midi-ctrl-card" data-ctrl-id="${escapeHtml(ctrl.id)}">
+          <div class="midi-ctrl-head">
+            <input type="text" class="midi-ctrl-name" value="${escapeHtml(ctrl.name || 'Knob / Fader')}" />
+            <span class="kbd-pill">${escapeHtml(srcBadge)}</span>
+            <button type="button" class="btn-small mc-btn-learn ${isLearning ? 'recording' : ''}">${isLearning ? '⏺ Mueve el knob/fader…' : '🎚️ MIDI Learn'}</button>
+            <button type="button" class="btn-small danger mc-btn-del" title="Eliminar">✕</button>
+          </div>
+
+          <div class="midi-ctrl-meter-wrap">
+            <div class="midi-ctrl-meter"><div class="midi-ctrl-meter-fill" style="width:${pct ?? 0}%"></div></div>
+            <span class="midi-ctrl-pct">${pct !== null && pct !== undefined ? `${pct}%` : '--'}</span>
+          </div>
+
+          <div class="midi-ctrl-grid-2">
+            <label class="mini-lbl">Qué controla
+              <select class="mc-target">
+                <option value="system_volume" ${target === 'system_volume' ? 'selected' : ''}>Volumen maestro (Mac / PC)</option>
+                <option value="obs_input_volume" ${target === 'obs_input_volume' ? 'selected' : ''}>Volumen fuente OBS Studio</option>
+                <option value="daw_zoom_h" ${target === 'daw_zoom_h' ? 'selected' : ''}>Zoom horizontal (Pro Tools / LUNA)</option>
+                <option value="daw_clip_gain" ${target === 'daw_clip_gain' ? 'selected' : ''}>Clip Gain (Pro Tools)</option>
+                <option value="daw_track_height" ${target === 'daw_track_height' ? 'selected' : ''}>Altura de pista (Pro Tools / LUNA)</option>
+                <option value="daw_nudge" ${target === 'daw_nudge' ? 'selected' : ''}>Nudge / Desplazar clip</option>
+                <option value="midi_cc_out" ${target === 'midi_cc_out' ? 'selected' : ''}>Re-mapear a MIDI CC (DAW / Plugin)</option>
+                <option value="key_pair" ${target === 'key_pair' ? 'selected' : ''}>Par de teclas (Izq. ↔ Der.)</option>
+              </select>
+            </label>
+            <label class="mini-lbl">Modo del knob / fader
+              <select class="mc-mode">
+                <option value="absolute" ${mode === 'absolute' ? 'selected' : ''}>Absoluto (Fader / Pot 0–127)</option>
+                <option value="pitch_bend" ${mode === 'pitch_bend' ? 'selected' : ''}>Pitch Bend 14-bit (Fader MCU)</option>
+                <option value="relative_2comp" ${mode === 'relative_2comp' ? 'selected' : ''}>Encoder Relativo (2's Comp / Arturia)</option>
+                <option value="relative_offset" ${mode === 'relative_offset' ? 'selected' : ''}>Encoder Relativo (Offset 64)</option>
+                <option value="relative_signbit" ${mode === 'relative_signbit' ? 'selected' : ''}>Encoder Relativo (Sign-Bit MCU / X-Touch)</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="midi-ctrl-grid">
+            <label class="mini-lbl">Canal MIDI (0 = todos)<input type="number" class="mc-ch" min="0" max="16" value="${Number(ctrl.channel ?? 1)}" /></label>
+            <label class="mini-lbl">CC # (0–127)<input type="number" class="mc-num" min="0" max="127" value="${Number(ctrl.number ?? 0)}" ${mode === 'pitch_bend' ? 'disabled' : ''} /></label>
+            <label class="mini-lbl">Anillo LED CC (opc.)<input type="number" class="mc-led-cc" min="0" max="127" placeholder="—" value="${ctrl.ledRingCc !== undefined && ctrl.ledRingCc !== null && ctrl.ledRingCc !== '' ? Number(ctrl.ledRingCc) : ''}" /></label>
+          </div>
+
+          ${extraFields}
+
+          <div class="midi-ctrl-foot">
+            <label class="checkbox-row" style="font-size:12px">
+              <input type="checkbox" class="mc-invert" ${ctrl.invert ? 'checked' : ''} />
+              <span>Invertir dirección</span>
+            </label>
+            <span class="muted-text" style="font-size:11px">${ctrl.port ? `Puerto: ${escapeHtml(ctrl.port)}` : 'Cualquier puerto MIDI'}</span>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  for (const card of listEl.querySelectorAll('.midi-ctrl-card')) {
+    const id = card.dataset.ctrlId;
+    const ctrl = controls.find((c) => c.id === id);
+    if (!ctrl) continue;
+
+    const syncFromDom = async (rerender = false) => {
+      ctrl.name = card.querySelector('.midi-ctrl-name').value.trim() || 'Knob / Fader';
+      ctrl.target = card.querySelector('.mc-target').value;
+      ctrl.mode = card.querySelector('.mc-mode').value;
+      ctrl.kind = ctrl.mode === 'pitch_bend' ? 'pitch_bend' : 'cc';
+      ctrl.channel = Number(card.querySelector('.mc-ch').value) || 0;
+      ctrl.number = Number(card.querySelector('.mc-num').value) || 0;
+      const ledVal = card.querySelector('.mc-led-cc').value.trim();
+      ctrl.ledRingCc = ledVal === '' ? undefined : Number(ledVal);
+      ctrl.invert = card.querySelector('.mc-invert').checked;
+
+      if (card.querySelector('.mc-input-name')) ctrl.inputName = card.querySelector('.mc-input-name').value.trim();
+      if (card.querySelector('.mc-daw')) ctrl.daw = card.querySelector('.mc-daw').value;
+      if (card.querySelector('.mc-sens')) ctrl.sensitivity = Number(card.querySelector('.mc-sens').value) || 3;
+      if (card.querySelector('.mc-out-port')) ctrl.outPort = card.querySelector('.mc-out-port').value;
+      if (card.querySelector('.mc-out-ch')) ctrl.outChannel = Number(card.querySelector('.mc-out-ch').value) || 1;
+      if (card.querySelector('.mc-out-cc')) ctrl.outCc = Number(card.querySelector('.mc-out-cc').value) || 1;
+      if (card.querySelector('.mc-out-min')) ctrl.outMin = Number(card.querySelector('.mc-out-min').value) || 0;
+      if (card.querySelector('.mc-out-max')) ctrl.outMax = Number(card.querySelector('.mc-out-max').value) ?? 127;
+      if (card.querySelector('.mc-key-down')) ctrl.keyDown = card.querySelector('.mc-key-down').value.trim();
+      if (card.querySelector('.mc-key-up')) ctrl.keyUp = card.querySelector('.mc-key-up').value.trim();
+      if (card.querySelector('.mc-focus-app')) ctrl.focusApp = card.querySelector('.mc-focus-app').value.trim();
+
+      await saveMidiControls();
+      if (rerender) renderMidiControlsTab();
+    };
+
+    card.querySelector('.mc-target').addEventListener('change', () => syncFromDom(true));
+    card.querySelector('.mc-mode').addEventListener('change', () => syncFromDom(true));
+    for (const el of card.querySelectorAll('input, select:not(.mc-target):not(.mc-mode)')) {
+      el.addEventListener('change', () => syncFromDom(false));
+    }
+
+    card.querySelector('.mc-btn-learn').addEventListener('click', () => {
+      appState.midiControlLearnId = appState.midiControlLearnId === id ? null : id;
+      renderMidiControlsTab();
+    });
+
+    card.querySelector('.mc-btn-del').addEventListener('click', async () => {
+      const idx = controls.findIndex((c) => c.id === id);
+      if (idx !== -1) controls.splice(idx, 1);
+      if (appState.midiControlLearnId === id) appState.midiControlLearnId = null;
+      await saveMidiControls();
+      renderMidiControlsTab();
+      showToast('Knob / Fader eliminado');
+    });
   }
 }
 
@@ -1522,6 +1768,52 @@ document.getElementById('btn-midi-modal').addEventListener('click', () => {
   openModal('midi-modal');
 });
 
+for (const tabBtn of document.querySelectorAll('.midi-tab')) {
+  tabBtn.addEventListener('click', () => {
+    const tab = tabBtn.dataset.midiTab;
+    appState.midiActiveTab = tab;
+    for (const b of document.querySelectorAll('.midi-tab')) {
+      b.classList.toggle('active', b.dataset.midiTab === tab);
+    }
+    document.getElementById('midi-tab-devices').classList.toggle('hidden', tab !== 'devices');
+    document.getElementById('midi-tab-controls').classList.toggle('hidden', tab !== 'controls');
+  });
+}
+
+document.getElementById('btn-add-midi-control').addEventListener('click', async () => {
+  const controls = getMidiControlsList();
+  const id = `mc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+  controls.push({
+    id,
+    name: `Knob / Fader ${controls.length + 1}`,
+    kind: 'cc',
+    channel: 1,
+    number: 1,
+    mode: 'absolute',
+    target: 'system_volume',
+    invert: false
+  });
+  appState.midiControlLearnId = id;
+  await saveMidiControls();
+  renderMidiControlsTab();
+  showToast('Mueve ahora cualquier knob o fader de tu aparato MIDI');
+});
+
+document.getElementById('btn-load-midi-preset').addEventListener('click', async () => {
+  const profileId = document.getElementById('midi-control-preset-select')?.value;
+  const profile = (appState.midi?.profiles || []).find((p) => p.id === profileId);
+  if (!profile?.defaultControls?.length) return;
+  const controls = getMidiControlsList();
+  const added = profile.defaultControls.map((def, idx) => ({
+    ...def,
+    id: `mc-${profileId}-${idx}-${Date.now().toString(36)}`
+  }));
+  controls.push(...added);
+  await saveMidiControls();
+  renderMidiControlsTab();
+  showToast(`Cargados ${added.length} knobs/faders de ${profile.name}`);
+});
+
 document.getElementById('midi-enabled').addEventListener('change', async (e) => {
   try {
     const res = await api('/api/midi/settings', {
@@ -1721,6 +2013,33 @@ function connectStudioWs() {
         stopMidiLearn();
         renderMidiTriggerDisplay();
         showToast(`MIDI capturado: ${formatMidiTriggerText(appState.editingMidiTrigger)} (pulsa Guardar botón)`);
+      }
+      if (appState.midiControlLearnId && (ev.kind === 'cc' || ev.kind === 'pitch_bend')) {
+        const controls = getMidiControlsList();
+        const targetCtrl = controls.find((c) => c.id === appState.midiControlLearnId);
+        if (targetCtrl) {
+          targetCtrl.kind = ev.kind;
+          targetCtrl.channel = ev.channel || 1;
+          targetCtrl.number = ev.kind === 'cc' ? (ev.number ?? 0) : 0;
+          targetCtrl.port = ev.port || '';
+          targetCtrl.mode = ev.kind === 'pitch_bend' ? 'pitch_bend' : (targetCtrl.mode === 'pitch_bend' ? 'absolute' : targetCtrl.mode || 'absolute');
+          appState.midiControlLearnId = null;
+          saveMidiControls().then(() => renderMidiControlsTab());
+          showToast(
+            ev.kind === 'pitch_bend'
+              ? `Fader capturado: Pitch Bend Ch ${targetCtrl.channel}`
+              : `Knob/Fader capturado: CC ${targetCtrl.number} (Ch ${targetCtrl.channel})`
+          );
+        }
+      }
+    } else if (msg.type === 'midi_control_value') {
+      const v = msg.payload;
+      const card = document.querySelector(`.midi-ctrl-card[data-ctrl-id="${CSS.escape(v.id)}"]`);
+      if (card) {
+        const fill = card.querySelector('.midi-ctrl-meter-fill');
+        const pctEl = card.querySelector('.midi-ctrl-pct');
+        if (fill) fill.style.width = `${v.percent}%`;
+        if (pctEl) pctEl.textContent = `${v.percent}%`;
       }
     } else if (msg.type === 'midi_action_result') {
       const r = msg.payload;

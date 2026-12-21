@@ -18,6 +18,7 @@ export class ObsClient {
       studioMode: false,
       currentScene: '',
       scenes: [],
+      inputs: [],
       error: null
     };
   }
@@ -197,11 +198,12 @@ export class ObsClient {
   }
 
   async _refreshInitialState() {
-    const [scenesRes, streamRes, recordRes, studioRes] = await Promise.allSettled([
+    const [scenesRes, streamRes, recordRes, studioRes, inputsRes] = await Promise.allSettled([
       this.request('GetSceneList'),
       this.request('GetStreamStatus'),
       this.request('GetRecordStatus'),
-      this.request('GetStudioModeEnabled')
+      this.request('GetStudioModeEnabled'),
+      this.request('GetInputList')
     ]);
 
     const patch = {};
@@ -219,7 +221,20 @@ export class ObsClient {
     if (studioRes.status === 'fulfilled') {
       patch.studioMode = Boolean(studioRes.value.studioModeEnabled);
     }
+    if (inputsRes.status === 'fulfilled') {
+      patch.inputs = (inputsRes.value.inputs || []).map((i) => i.inputName).filter(Boolean);
+    }
     this._emitState(patch);
+  }
+
+  async setInputVolume(inputName, normalized01) {
+    const name = String(inputName || '').trim();
+    if (!name) throw new Error('Falta el nombre de la fuente OBS');
+    const clamped = Math.max(0, Math.min(1, Number(normalized01) || 0));
+    // Cubic audio fader taper feels natural like a real mixing console (0 -> mute, 1 -> 0 dB)
+    const mul = Number(Math.pow(clamped, 3).toFixed(4));
+    await this.request('SetInputVolume', { inputName: name, inputVolumeMul: mul });
+    return `${name}: ${Math.round(clamped * 100)}%`;
   }
 
   async executeAction(action) {

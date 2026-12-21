@@ -29,7 +29,8 @@ export function createDefaultConfig(existingToken = null) {
     midi: {
       enabled: true,
       activePageId: 'protools',
-      devices: {}
+      devices: {},
+      controls: []
     },
     appearance: {
       haptics: true,
@@ -1018,8 +1019,9 @@ export function loadConfig() {
     if (!parsed.server) parsed.server = { port: 8877, token: generateToken(), requireToken: true };
     if (!parsed.server.token) parsed.server.token = generateToken();
     if (!parsed.obs) parsed.obs = { enabled: false, host: '127.0.0.1', port: 4455, password: '' };
-    if (!parsed.midi) parsed.midi = { enabled: true, activePageId: parsed.pages?.[0]?.id || 'protools', devices: {} };
+    if (!parsed.midi) parsed.midi = { enabled: true, activePageId: parsed.pages?.[0]?.id || 'protools', devices: {}, controls: [] };
     if (!parsed.midi.devices) parsed.midi.devices = {};
+    if (!Array.isArray(parsed.midi.controls)) parsed.midi.controls = [];
     if (!parsed.appearance) parsed.appearance = { haptics: true, keepAwake: true, showLabels: true, theme: 'oled' };
     if (!Array.isArray(parsed.pages) || parsed.pages.length === 0) {
       parsed.pages = createDefaultConfig(parsed.server.token).pages;

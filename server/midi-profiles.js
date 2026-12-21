@@ -340,6 +340,12 @@ export const MIDI_PROFILES = [
       return note === null ? null : { kind: 'note_on', channel: 1, number: note };
     },
     allPadControls: () => Array.from({ length: 64 }, (_, i) => ({ kind: 'note_on', channel: 1, number: i })),
+    defaultControls: [
+      { name: 'Fader 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 48, mode: 'absolute', target: 'system_volume' },
+      { name: 'Fader 2 (OBS Mic)', kind: 'cc', channel: 1, number: 49, mode: 'absolute', target: 'obs_input_volume', inputName: 'Mic/Aux' },
+      { name: 'Fader 3 (OBS Audio PC)', kind: 'cc', channel: 1, number: 50, mode: 'absolute', target: 'obs_input_volume', inputName: 'Desktop Audio' },
+      { name: 'Fader 9 Master (Pro Tools Zoom)', kind: 'cc', channel: 1, number: 56, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 4 }
+    ],
     buildLedMessage: (control, hexColor, state = 'normal') => {
       if (state === 'off') return [0x90, control.number, 0];
       if (state === 'flash') return [0x96, control.number, 3]; // 100% solid white
@@ -365,6 +371,12 @@ export const MIDI_PROFILES = [
       return note === null ? null : { kind: 'note_on', channel: 1, number: note };
     },
     allPadControls: () => Array.from({ length: 64 }, (_, i) => ({ kind: 'note_on', channel: 1, number: i })),
+    defaultControls: [
+      { name: 'Fader 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 48, mode: 'absolute', target: 'system_volume' },
+      { name: 'Fader 2 (OBS Mic)', kind: 'cc', channel: 1, number: 49, mode: 'absolute', target: 'obs_input_volume', inputName: 'Mic/Aux' },
+      { name: 'Fader 3 (OBS Audio PC)', kind: 'cc', channel: 1, number: 50, mode: 'absolute', target: 'obs_input_volume', inputName: 'Desktop Audio' },
+      { name: 'Fader 9 Master (Pro Tools Zoom)', kind: 'cc', channel: 1, number: 56, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 4 }
+    ],
     buildLedMessage: (control, hexColor, state = 'normal') => {
       if (state === 'off') return [0x90, control.number, 0];
       if (state === 'flash') return [0x90, control.number, 5];
@@ -381,7 +393,7 @@ export const MIDI_PROFILES = [
     supportsLedFeedback: true,
     ledType: 'RGB Arcade (Canal 3)',
     notes: '16 botones arcade 4×4 (notas 36–51 en Canal 3) con anillos LED RGB sincronizados.',
-    matchPatterns: [/midi\s*fighter/i, /midifighter/i],
+    matchPatterns: [/midi\s*fighter\s*(3d|spectra)/i, /midifighter\s*(3d|spectra)/i],
     initMessages: [],
     pageSwitchControls: [],
     slotToControl: (slot, cols) => {
@@ -414,6 +426,12 @@ export const MIDI_PROFILES = [
       return note === null ? null : { kind: 'note_on', channel: 0, number: note }; // channel 0 = match any channel
     },
     allPadControls: () => [],
+    defaultControls: [
+      { name: 'Knob 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 3, mode: 'absolute', target: 'system_volume' },
+      { name: 'Knob 2 (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 9, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 4 },
+      { name: 'Knob 3 (Pro Tools Clip Gain)', kind: 'cc', channel: 1, number: 12, mode: 'absolute', target: 'daw_clip_gain', daw: 'protools', sensitivity: 4 },
+      { name: 'Knob 4 (OBS Mic)', kind: 'cc', channel: 1, number: 13, mode: 'absolute', target: 'obs_input_volume', inputName: 'Mic/Aux' }
+    ],
     buildLedMessage: null
   },
   {
@@ -423,7 +441,7 @@ export const MIDI_PROFILES = [
     grid: { cols: 4, rows: 2 },
     supportsLedFeedback: false,
     ledType: 'Iluminación interna del pad',
-    notes: '8 pads (Banco A notas 36–43, Banco B 44–51). Mapea automáticamente los 8 primeros botones.',
+    notes: '8 pads (Banco A notas 36–43, Banco B 44–51) + 8 knobs (CC 70–77).',
     matchPatterns: [/mpk\s*mini/i],
     initMessages: [],
     pageSwitchControls: [],
@@ -433,6 +451,12 @@ export const MIDI_PROFILES = [
       return { kind: 'note_on', channel: 0, number: 36 + idx };
     },
     allPadControls: () => [],
+    defaultControls: [
+      { name: 'Knob 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 70, mode: 'absolute', target: 'system_volume' },
+      { name: 'Knob 2 (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 71, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 4 },
+      { name: 'Knob 3 (Pro Tools Clip Gain)', kind: 'cc', channel: 1, number: 72, mode: 'absolute', target: 'daw_clip_gain', daw: 'protools', sensitivity: 4 },
+      { name: 'Knob 4 (OBS Mic)', kind: 'cc', channel: 1, number: 73, mode: 'absolute', target: 'obs_input_volume', inputName: 'Mic/Aux' }
+    ],
     buildLedMessage: null
   },
   {
@@ -469,11 +493,136 @@ export const MIDI_PROFILES = [
       return note === null ? null : { kind: 'note_on', channel: 1, number: note };
     },
     allPadControls: () => Array.from({ length: 16 }, (_, i) => ({ kind: 'note_on', channel: 1, number: i })),
+    defaultControls: [
+      { name: 'Knob 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 16, mode: 'relative_signbit', target: 'system_volume', ledRingCc: 48 },
+      { name: 'Knob 2 (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 17, mode: 'relative_signbit', target: 'daw_zoom_h', daw: 'protools', ledRingCc: 49 },
+      { name: 'Knob 3 (Pro Tools Clip Gain)', kind: 'cc', channel: 1, number: 18, mode: 'relative_signbit', target: 'daw_clip_gain', daw: 'protools', ledRingCc: 50 },
+      { name: 'Knob 4 (Altura de Pista)', kind: 'cc', channel: 1, number: 19, mode: 'relative_signbit', target: 'daw_track_height', daw: 'protools', ledRingCc: 51 },
+      { name: 'Fader Master (OBS Mic)', kind: 'pitch_bend', channel: 9, number: 0, mode: 'pitch_bend', target: 'obs_input_volume', inputName: 'Mic/Aux' }
+    ],
+    buildLedRingMessage: (ledRingCc, norm01) => {
+      if (!ledRingCc) return null;
+      const step = Math.max(1, Math.min(11, Math.round(norm01 * 10) + 1));
+      return [0xb0, ledRingCc, step];
+    },
     buildLedMessage: (control, _hexColor, state = 'normal') => {
       if (state === 'off') return [0x90, control.number, 0];
       if (state === 'pulse_red') return [0x90, control.number, 1]; // blink
       return [0x90, control.number, 127]; // solid on
     }
+  },
+  {
+    id: 'korg_nanokontrol2',
+    name: 'Korg nanoKONTROL2',
+    brand: 'Korg',
+    grid: { cols: 8, rows: 3 },
+    supportsLedFeedback: true,
+    ledType: 'LEDs de botones S/M/R y Transporte',
+    notes: '8 faders (CC 0–7), 8 knobs (CC 16–23) y botones S/M/R (CC 32–71) + Transporte (CC 41–46).',
+    matchPatterns: [/nanokontrol/i],
+    initMessages: [],
+    pageSwitchControls: [],
+    slotToControl: (slot, cols) => {
+      const idx = Math.floor(slot / cols) * cols + (slot % cols);
+      // Map top buttons: Solo (32-39), Mute (48-55), Rec (64-71)
+      if (idx >= 0 && idx < 8) return { kind: 'cc', channel: 1, number: 32 + idx };
+      if (idx >= 8 && idx < 16) return { kind: 'cc', channel: 1, number: 48 + (idx - 8) };
+      if (idx >= 16 && idx < 24) return { kind: 'cc', channel: 1, number: 64 + (idx - 16) };
+      return null;
+    },
+    allPadControls: () => [
+      ...Array.from({ length: 8 }, (_, i) => ({ kind: 'cc', channel: 1, number: 32 + i })),
+      ...Array.from({ length: 8 }, (_, i) => ({ kind: 'cc', channel: 1, number: 48 + i })),
+      ...Array.from({ length: 8 }, (_, i) => ({ kind: 'cc', channel: 1, number: 64 + i }))
+    ],
+    defaultControls: [
+      { name: 'Fader 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 0, mode: 'absolute', target: 'system_volume' },
+      { name: 'Fader 2 (OBS Mic)', kind: 'cc', channel: 1, number: 1, mode: 'absolute', target: 'obs_input_volume', inputName: 'Mic/Aux' },
+      { name: 'Fader 3 (OBS Audio PC)', kind: 'cc', channel: 1, number: 2, mode: 'absolute', target: 'obs_input_volume', inputName: 'Desktop Audio' },
+      { name: 'Knob 1 (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 16, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 4 },
+      { name: 'Knob 2 (Pro Tools Clip Gain)', kind: 'cc', channel: 1, number: 17, mode: 'absolute', target: 'daw_clip_gain', daw: 'protools', sensitivity: 4 },
+      { name: 'Knob 3 (Altura de Pista)', kind: 'cc', channel: 1, number: 18, mode: 'absolute', target: 'daw_track_height', daw: 'protools', sensitivity: 5 }
+    ],
+    buildLedMessage: (control, _hexColor, state = 'normal') => {
+      if (state === 'off') return [0xb0, control.number, 0];
+      return [0xb0, control.number, 127];
+    }
+  },
+  {
+    id: 'midi_fighter_twister',
+    name: 'DJ TechTools Midi Fighter Twister',
+    brand: 'DJ TechTools',
+    grid: { cols: 4, rows: 4 },
+    supportsLedFeedback: true,
+    ledType: 'Anillos LED + RGB por encoder',
+    notes: '16 encoders rotatorios infinitos con pulsador (CC 0–15 Ch 1, clic Ch 2) y anillos LED.',
+    matchPatterns: [/midi\s*fighter\s*twister/i, /twister/i],
+    initMessages: [],
+    pageSwitchControls: [],
+    slotToControl: (slot, cols) => {
+      const idx = Math.floor(slot / cols) * cols + (slot % cols);
+      if (idx < 0 || idx >= 16) return null;
+      return { kind: 'cc', channel: 2, number: idx }; // push-switches on Ch 2
+    },
+    allPadControls: () => Array.from({ length: 16 }, (_, i) => ({ kind: 'cc', channel: 2, number: i })),
+    defaultControls: [
+      { name: 'Encoder 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 0, mode: 'absolute', target: 'system_volume', ledRingCc: 0 },
+      { name: 'Encoder 2 (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 1, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 3, ledRingCc: 1 },
+      { name: 'Encoder 3 (Pro Tools Clip Gain)', kind: 'cc', channel: 1, number: 2, mode: 'absolute', target: 'daw_clip_gain', daw: 'protools', sensitivity: 3, ledRingCc: 2 },
+      { name: 'Encoder 4 (OBS Mic)', kind: 'cc', channel: 1, number: 3, mode: 'absolute', target: 'obs_input_volume', inputName: 'Mic/Aux', ledRingCc: 3 }
+    ],
+    buildLedRingMessage: (ledRingCc, norm01) => {
+      if (ledRingCc === undefined || ledRingCc === null) return null;
+      return [0xb0, ledRingCc, Math.max(0, Math.min(127, Math.round(norm01 * 127)))];
+    },
+    buildLedMessage: (control, hexColor, state = 'normal') => {
+      const hue = classifyColorHue(hexColor);
+      if (state === 'off') return [0xb1, control.number, 0];
+      return [0xb1, control.number, MF3D_VEL[hue] ?? 85];
+    }
+  },
+  {
+    id: 'arturia_beatstep',
+    name: 'Arturia BeatStep / MiniLab',
+    brand: 'Arturia',
+    grid: { cols: 8, rows: 2 },
+    supportsLedFeedback: false,
+    ledType: 'Iluminación interna',
+    notes: 'Pads (notas 36–51) + 16/8 encoders rotatorios (CC 10, 74, 71, 76, 77, 93, 73, 75…).',
+    matchPatterns: [/beatstep/i, /minilab/i, /arturia/i],
+    initMessages: [],
+    pageSwitchControls: [],
+    slotToControl: (slot, cols) => {
+      const note = grid8x2SlotToNote(slot, cols, 36);
+      return note === null ? null : { kind: 'note_on', channel: 0, number: note };
+    },
+    allPadControls: () => [],
+    defaultControls: [
+      { name: 'Knob 1 (Volumen PC/Mac)', kind: 'cc', channel: 1, number: 10, mode: 'absolute', target: 'system_volume' },
+      { name: 'Knob 2 (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 74, mode: 'absolute', target: 'daw_zoom_h', daw: 'protools', sensitivity: 3 },
+      { name: 'Knob 3 (Pro Tools Clip Gain)', kind: 'cc', channel: 1, number: 71, mode: 'absolute', target: 'daw_clip_gain', daw: 'protools', sensitivity: 3 },
+      { name: 'Knob 4 (Pro Tools Nudge)', kind: 'cc', channel: 1, number: 76, mode: 'absolute', target: 'daw_nudge', daw: 'protools', sensitivity: 4 }
+    ],
+    buildLedMessage: null
+  },
+  {
+    id: 'presonus_faderport',
+    name: 'PreSonus FaderPort / Mackie MCU',
+    brand: 'PreSonus / MCU',
+    grid: { cols: 4, rows: 2 },
+    supportsLedFeedback: false,
+    ledType: 'MCU / HUI',
+    notes: 'Fader motorizado 14-bit (Pitch Bend Ch 1) + encoder rotatorio (CC 16) en modo MCU.',
+    matchPatterns: [/faderport/i, /mackie/i, /mcu/i, /platform\s*m/i],
+    initMessages: [],
+    pageSwitchControls: [],
+    slotToControl: () => null,
+    allPadControls: () => [],
+    defaultControls: [
+      { name: 'Fader Principal (Volumen PC/Mac)', kind: 'pitch_bend', channel: 1, number: 0, mode: 'pitch_bend', target: 'system_volume' },
+      { name: 'Encoder (Pro Tools Zoom H)', kind: 'cc', channel: 1, number: 16, mode: 'relative_signbit', target: 'daw_zoom_h', daw: 'protools' }
+    ],
+    buildLedMessage: null
   },
   {
     id: 'generic',
@@ -517,6 +666,8 @@ export function listPublicMidiProfiles() {
     grid: p.grid,
     supportsLedFeedback: p.supportsLedFeedback,
     ledType: p.ledType,
-    notes: p.notes
+    notes: p.notes,
+    hasDefaultControls: Array.isArray(p.defaultControls) && p.defaultControls.length > 0,
+    defaultControls: p.defaultControls || []
   }));
 }

@@ -37,10 +37,23 @@ export function formatMidiTriggerLabel(trigger) {
 }
 
 export class MidiManager {
-  constructor({ getConfig, getObsState, onTriggerButton, onSwitchActivePage, onStateChange, onMidiEvent } = {}) {
+  constructor({
+    getConfig,
+    getObsState,
+    onTriggerButton,
+    onControlAction,
+    onObsVolume,
+    onControlValue,
+    onSwitchActivePage,
+    onStateChange,
+    onMidiEvent
+  } = {}) {
     this.getConfig = getConfig;
     this.getObsState = getObsState;
     this.onTriggerButton = onTriggerButton;
+    this.onControlAction = onControlAction;
+    this.onObsVolume = onObsVolume;
+    this.onControlValue = onControlValue;
     this.onSwitchActivePage = onSwitchActivePage;
     this.onStateChange = onStateChange;
     this.onMidiEvent = onMidiEvent;
@@ -55,6 +68,7 @@ export class MidiManager {
     this.recentEvents = [];
     this.initializedPorts = new Set();
     this.toggleCcState = new Map();
+    this.controlRuntime = new Map(); // id -> { lastRaw, norm, accum, throttleTimer, pendingNorm, busy }
     this.restartTimer = null;
     this.stopped = false;
   }
@@ -152,7 +166,8 @@ export class MidiManager {
     return {
       enabled: cfg.midi?.enabled !== false,
       activePageId: cfg.midi?.activePageId || cfg.pages?.[0]?.id || null,
-      devices: cfg.midi?.devices || {}
+      devices: cfg.midi?.devices || {},
+      controls: Array.isArray(cfg.midi?.controls) ? cfg.midi.controls : []
     };
   }
 
@@ -242,15 +257,34 @@ export class MidiManager {
     const midiCfg = this._getMidiConfig();
     if (!midiCfg.enabled) return;
 
-    // Only trigger actions on button press (note_on with vel>0, cc with val>=64, or pc)
+    const devSettings = this._getDeviceSettings(eventRecord.port);
+    if (!devSettings.enabled) return;
+
+    // 0. Check continuous Knob / Fader mappings (CC and 14-bit Pitch Bend) BEFORE discrete button matching
+    if (ev.kind === 'cc' || ev.kind === 'pitch_bend') {
+      const matchedControls = (midiCfg.controls || []).filter((ctrl) => {
+        if (!ctrl || ctrl.enabled === false) return false;
+        const kind = ctrl.kind || (ctrl.mode === 'pitch_bend' ? 'pitch_bend' : 'cc');
+        if (kind !== ev.kind) return false;
+        if (ctrl.channel && Number(ctrl.channel) !== Number(ev.channel)) return false;
+        if (kind === 'cc' && Number(ctrl.number) !== Number(ev.number)) return false;
+        if (ctrl.port && ctrl.port !== eventRecord.port) return false;
+        return true;
+      });
+      if (matchedControls.length > 0) {
+        for (const ctrl of matchedControls) {
+          this._processContinuousControl(ctrl, eventRecord, devSettings);
+        }
+        return;
+      }
+    }
+
+    // Only trigger discrete button actions on button press (note_on with vel>0, cc with val>=64, or pc)
     const isPress =
       (ev.kind === 'note_on' && (ev.value ?? 0) > 0) ||
       (ev.kind === 'cc' && (ev.value ?? 0) >= 64) ||
       ev.kind === 'pc';
     if (!isPress) return;
-
-    const devSettings = this._getDeviceSettings(eventRecord.port);
-    if (!devSettings.enabled) return;
 
     const config = this.getConfig?.();
     if (!config || !Array.isArray(config.pages)) return;
@@ -315,6 +349,166 @@ export class MidiManager {
         this._triggerAndFlash(activePage, btn, devSettings, expected);
       }
       return;
+    }
+  }
+
+  _processContinuousControl(ctrl, ev, devSettings) {
+    const id = ctrl.id || `${ctrl.kind}:${ctrl.channel}:${ctrl.number}`;
+    let rt = this.controlRuntime.get(id);
+    if (!rt) {
+      rt = { lastRaw: null, norm: 0.5, accum: 0, throttleTimer: null, pendingNorm: null, lastSentAt: 0 };
+      this.controlRuntime.set(id, rt);
+    }
+
+    const mode = ctrl.mode || (ev.kind === 'pitch_bend' ? 'pitch_bend' : 'absolute');
+    const raw = Number(ev.value) || 0;
+    let delta = 0;
+    let norm = rt.norm;
+
+    if (mode === 'pitch_bend') {
+      const clamped = Math.max(0, Math.min(16383, raw));
+      norm = clamped / 16383;
+      if (rt.lastRaw !== null) {
+        delta = (clamped - rt.lastRaw) / 128;
+      }
+      rt.lastRaw = clamped;
+    } else if (mode === 'relative_2comp') {
+      // 1..63 = clockwise (+), 127..65 = counter-clockwise (-)
+      delta = raw === 0 ? 0 : raw <= 63 ? raw : raw - 128;
+      const stepPct = Math.max(0.005, Math.min(0.15, (Number(ctrl.stepPercent) || 2) / 100));
+      norm = Math.max(0, Math.min(1, rt.norm + delta * stepPct));
+    } else if (mode === 'relative_offset') {
+      // 65..127 = +, 63..0 = - (binary offset around 64)
+      delta = raw - 64;
+      const stepPct = Math.max(0.005, Math.min(0.15, (Number(ctrl.stepPercent) || 2) / 100));
+      norm = Math.max(0, Math.min(1, rt.norm + delta * stepPct));
+    } else if (mode === 'relative_signbit') {
+      // 1..63 = +, 65..127 = - (Mackie Control / X-Touch Mini MC)
+      delta = raw === 0 ? 0 : raw <= 63 ? raw : -(raw - 64);
+      const stepPct = Math.max(0.005, Math.min(0.15, (Number(ctrl.stepPercent) || 2) / 100));
+      norm = Math.max(0, Math.min(1, rt.norm + delta * stepPct));
+    } else {
+      // Standard absolute CC (0..127)
+      const clamped = Math.max(0, Math.min(127, raw));
+      norm = clamped / 127;
+      if (rt.lastRaw !== null) {
+        delta = clamped - rt.lastRaw;
+      }
+      rt.lastRaw = clamped;
+    }
+
+    if (ctrl.invert) {
+      norm = 1 - norm;
+      delta = -delta;
+    }
+    rt.norm = norm;
+
+    const percent = Math.round(norm * 100);
+    if (this.onControlValue) {
+      this.onControlValue({ id, name: ctrl.name, norm, percent, raw, port: ev.port });
+    }
+
+    // Update encoder LED ring if supported by controller profile
+    if (devSettings?.ledFeedback && devSettings.outputPort && ctrl.ledRingCc !== undefined && ctrl.ledRingCc !== null && ctrl.ledRingCc !== '') {
+      const profile = getMidiProfile(devSettings.profileId);
+      if (profile.buildLedRingMessage) {
+        const ringBytes = profile.buildLedRingMessage(Number(ctrl.ledRingCc), norm);
+        if (ringBytes) {
+          this._sendBridgeCmd({ cmd: 'send', port: devSettings.outputPort, bytes: ringBytes });
+        }
+      }
+    }
+
+    const target = ctrl.target || 'system_volume';
+
+    // 1. Instantaneous MIDI CC Remap / Bridge (zero throttle!)
+    if (target === 'midi_cc_out') {
+      const minV = Math.max(0, Math.min(127, Number(ctrl.outMin ?? 0)));
+      const maxV = Math.max(0, Math.min(127, Number(ctrl.outMax ?? 127)));
+      const outVal = Math.round(minV + norm * (maxV - minV));
+      const outCh = Math.max(1, Math.min(16, Number(ctrl.outChannel) || 1)) - 1;
+      const outCc = Math.max(0, Math.min(127, Number(ctrl.outCc) || 1));
+      try {
+        this.sendRaw(ctrl.outPort || '__virtual__', [0xb0 | outCh, outCc, outVal]);
+      } catch {}
+      return;
+    }
+
+    // 2. Smooth throttled continuous targets (System Volume, OBS Input Volume)
+    if (target === 'system_volume' || target === 'obs_input_volume') {
+      const intervalMs = target === 'obs_input_volume' ? 40 : 85;
+      rt.pendingNorm = norm;
+      const flush = () => {
+        rt.throttleTimer = null;
+        if (rt.pendingNorm === null) return;
+        const valNorm = rt.pendingNorm;
+        rt.pendingNorm = null;
+        rt.lastSentAt = Date.now();
+        if (target === 'system_volume' && this.onControlAction) {
+          this.onControlAction({ type: 'media', command: 'volume_set', value: Math.round(valNorm * 100) }, ctrl);
+        } else if (target === 'obs_input_volume' && this.onObsVolume) {
+          this.onObsVolume(ctrl.inputName || 'Mic/Aux', valNorm, ctrl);
+        }
+      };
+
+      const elapsed = Date.now() - rt.lastSentAt;
+      if (elapsed >= intervalMs && !rt.throttleTimer) {
+        flush();
+      } else if (!rt.throttleTimer) {
+        rt.throttleTimer = setTimeout(flush, Math.max(15, intervalMs - elapsed));
+      }
+      return;
+    }
+
+    // 3. Step-based DAW & custom pair targets (Zoom, Clip Gain, Track Height, Nudge, Custom Hotkey Pair)
+    if (delta === 0) return;
+    const isRel = mode.startsWith('relative_');
+    const threshold = Math.max(1, Number(ctrl.sensitivity) || (isRel ? 1 : 4));
+    rt.accum += delta;
+
+    let steps = 0;
+    if (rt.accum >= threshold) {
+      steps = Math.min(3, Math.floor(rt.accum / threshold));
+      rt.accum -= steps * threshold;
+    } else if (rt.accum <= -threshold) {
+      steps = -Math.min(3, Math.floor(Math.abs(rt.accum) / threshold));
+      rt.accum += Math.abs(steps) * threshold;
+    }
+    if (steps === 0) return;
+
+    const dirUp = steps > 0;
+    const daw = ctrl.daw === 'luna' ? 'luna' : 'protools';
+    let stepAction = null;
+
+    if (target === 'daw_zoom_h') {
+      stepAction = daw === 'luna'
+        ? { type: 'luna', command: dirUp ? 'zoom_in' : 'zoom_out', focusApp: true }
+        : { type: 'protools', command: dirUp ? 'zoom_in' : 'zoom_out', focusApp: true };
+    } else if (target === 'daw_clip_gain') {
+      stepAction = { type: 'protools', command: dirUp ? 'clip_gain_up' : 'clip_gain_down', focusApp: true };
+    } else if (target === 'daw_track_height') {
+      stepAction = daw === 'luna'
+        ? { type: 'luna', command: dirUp ? 'increase_track_height' : 'decrease_track_height', focusApp: true }
+        : { type: 'protools', command: dirUp ? 'track_height_up' : 'track_height_down', focusApp: true };
+    } else if (target === 'daw_nudge') {
+      stepAction = daw === 'luna'
+        ? { type: 'luna', command: dirUp ? 'nudge_forward' : 'nudge_back', focusApp: true }
+        : { type: 'protools', command: dirUp ? 'nudge_right' : 'nudge_left', focusApp: true };
+    } else if (target === 'key_pair') {
+      const key = dirUp ? ctrl.keyUp : ctrl.keyDown;
+      const modifiers = dirUp ? (ctrl.modsUp || []) : (ctrl.modsDown || []);
+      if (key) {
+        stepAction = { type: 'hotkey', key, modifiers, focusApp: ctrl.focusApp || '' };
+      }
+    }
+
+    if (stepAction && this.onControlAction) {
+      // Fire cleanly without piling up slow OS calls
+      if (rt.busy) return;
+      rt.busy = true;
+      Promise.resolve(this.onControlAction(stepAction, ctrl)).finally(() => {
+        setTimeout(() => { rt.busy = false; }, 45);
+      });
     }
   }
 
@@ -575,6 +769,10 @@ export class MidiManager {
       inputs: this.inputs,
       outputs: this.outputs,
       devices,
+      controls: midiCfg.controls.map((c) => {
+        const rt = this.controlRuntime.get(c.id);
+        return { ...c, currentPercent: rt ? Math.round(rt.norm * 100) : null };
+      }),
       profiles: listPublicMidiProfiles(),
       recentEvents: this.recentEvents.slice(0, 12)
     };
